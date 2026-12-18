@@ -15,6 +15,14 @@ internal sealed record Layout(string Home,string Base,string Graphics) {
  public string Backups=>Path.Combine(Home,"Backups");
  public string Journal=>Path.Combine(Home,"pending-repair.json");
  public string Trust=>Path.Combine(Home,"verified-input-order.txt");
+ public string Locks=>Path.Combine(Home,"guard-locks.json");
+ public string Master=>Path.Combine(Home,"binding-guard.txt");
+ public string NoLock=>Path.Combine(Home,"disable-mismatch-lock");
+ public string Controllers=>Path.Combine(Home,"controllers.json");
+ public string Snapshots=>Path.Combine(Backups,"Snapshots");
+ public bool GuardEnabled=>File.Exists(Master)?File.ReadAllText(Master).Trim()=="on":!File.Exists(Pause);
+ public bool Rebind=>GuardEnabled&&!File.Exists(Pause);
+ public bool Protect=>GuardEnabled&&!File.Exists(NoLock);
  public string Pause=>Path.Combine(Home,"pause-auto-rebind");
  public string Cloud=>Path.Combine(Home,"sync-folder.txt");
  public string Signal=>Path.Combine(Home,"use-windows-notification");
@@ -225,6 +233,12 @@ internal sealed partial class Store {
   Safe.Check(plan.Length>0,"No matching settings");
   Safe.Check(!strict||plan.Length==state.Files.Count,"Missing graphics destination");
   var before=Read();Guard();Save(before,true);
+  var changes=plan.Where(x=>x.Key.EndsWith("/actionmaps.xml",StringComparison.OrdinalIgnoreCase)
+   &&before.Files.TryGetValue(x.Key,out var old)&&!old.SequenceEqual(x.Value)).ToArray();
+  if(plan.Any(x=>x.Key.EndsWith("/actionmaps.xml",StringComparison.OrdinalIgnoreCase))){
+   Guard();BindingGuard.PrepareForWrite(l);
+  }
+  using var capture=BindHistory.Capture(l,changes.ToDictionary(x=>x.Key.Split('/')[0].ToUpperInvariant(),x=>before.Files[x.Key]));
   foreach(var entry in plan){
    Safe.Write(entry.path,entry.Value,()=>{
     Guard();var existed=before.Files.TryGetValue(entry.Key,out var old);
@@ -234,6 +248,7 @@ internal sealed partial class Store {
   Guard();
   var after=Read();
   Safe.Check(plan.All(x=>after.Files.TryGetValue(x.Key,out var data)&&Safe.Hash(data)==Safe.Hash(x.Value)),"Restore verification failed");
+  capture?.Complete();
   Save(after);
  }
 }

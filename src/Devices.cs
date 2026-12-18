@@ -8,14 +8,16 @@ using System.Text.RegularExpressions;
 using System.Xml;
 using static Safe;
 
-internal record DeviceRow(string Name,string Product,string Instance,string UsbId,string Location,string Serial,int WindowsSlot,int LastGameSlot);
+internal record DeviceRow(string Name,string Product,string Instance,string UsbId,string Location,string Serial,int WindowsSlot,int LastGameSlot,string Label=null){
+ [System.Text.Json.Serialization.JsonIgnore] public string Display=>string.IsNullOrWhiteSpace(Label)?Name:Label;
+}
 internal record Inventory(int Version,DeviceRow[] Devices);
 internal sealed class Devices(string stamp,string[] last,DeviceRow[] rows){
  public string Stamp {get;}=stamp;
  public ImmutableArray<string> Last {get;}=[..last];
  public ImmutableArray<DeviceRow> Rows {get;}=[..rows];
- public string[] Products=>Rows.Select(x=>x.Product).ToArray();
- public string Label=>string.Join(Environment.NewLine,Rows.OrderBy(x=>x.LastGameSlot).Select(x=>$"JS{x.LastGameSlot}   {x.Name}"));
+ public string[] Products=>Keys(Rows.Select(x=>(x.Product,x.Instance)).ToArray());
+ public string Label=>string.Join(Environment.NewLine,Rows.OrderBy(x=>x.LastGameSlot).Select(x=>$"JS{x.LastGameSlot}   {x.Display}"));
  [DllImport("cfgmgr32.dll",CharSet=CharSet.Unicode)]static extern int CM_Get_Device_ID_List_SizeW(out uint size,string filter,uint flags);
  [DllImport("cfgmgr32.dll",CharSet=CharSet.Unicode)]static extern int CM_Get_Device_ID_ListW(string filter,[Out] char[] buffer,uint len,uint flags);
  static string[] Usb(){
@@ -24,6 +26,50 @@ internal sealed class Devices(string stamp,string[] last,DeviceRow[] rows){
   char[] b=new char[size];Check(CM_Get_Device_ID_ListW("USB",b,size,presentUsb)==0,"USB inventory changed");
   return new string(b).Split('\0',StringSplitOptions.RemoveEmptyEntries);
  }
+ internal static DeviceRow[] Registered(Layout l){
+  if(!File.Exists(l.Controllers))return [];
+  var inventory=JsonSerializer.Deserialize<Inventory>(Read(l.Controllers));
+  Check(inventory?.Version==2&&inventory.Devices?.Length>0&&
+   inventory.Devices.All(x=>Guid.TryParse(x.Product,out _)&&Guid.TryParse(x.Instance,out _))&&
+   inventory.Devices.Select(x=>x.Instance).Distinct(StringComparer.OrdinalIgnoreCase).Count()==inventory.Devices.Length,
+   "Invalid controller registration");
+  return inventory.Devices;
+ }
+ internal static string[] Keys((string Product,string Instance)[] pairs){
+  var duplicate=pairs.GroupBy(p=>p.Product).Where(g=>g.Count()>1).Select(g=>g.Key).ToHashSet();
+  return pairs.Select(p=>duplicate.Contains(p.Product)?p.Product+"@"+p.Instance:p.Product).ToArray();
+ }
+ internal string[] Resolve(string[] ids){
+  var keys=Products;
+  var resolved=ids.Select(id=>{
+   if(keys.Contains(id))return id;
+   var instance=Array.FindIndex(Rows.ToArray(),r=>r.Instance==id);
+   return instance<0?id:keys[instance];
+  }).ToArray();
+  Check(resolved.Order().SequenceEqual(keys.Order()),"Game order lacks unique controller identities");
+  return resolved;
+ }
+ internal static string CleanLabel(string label){
+  var text=Regex.Replace((label??"").Trim(),@"\s+"," ");
+  Check(text.Length<=32&&!text.Any(char.IsControl),"Use a controller label of up to 32 characters.");
+  return text.Length==0?null:text;
+ }
+ static void SaveInventory(Layout l,Inventory now,Action guard)=>Write(l.Controllers,
+  JsonSerializer.SerializeToUtf8Bytes(now,new JsonSerializerOptions{WriteIndented=true}),guard);
+ internal static void Labels(Layout l,IReadOnlyDictionary<string,string> labels,Action idle){
+  idle();
+  Check(File.Exists(l.Controllers),"Register connected controllers before saving labels.");
+  var hash=Digest(l.Controllers);
+  var updated=Registered(l).Select(r=>labels.TryGetValue(r.Instance,out var label)?r with{Label=CleanLabel(label)}:r).ToArray();
+  SaveInventory(l,new(2,updated),()=>{idle();Check(Digest(l.Controllers)==hash,"Controller set changed");});
+ }
+ internal static Devices Register(Layout l,KeeperPads.Device[] pads,Func<string[]> usb,Action idle){
+  idle();
+  Check(!File.Exists(l.Journal)&&!File.Exists(l.Locks),"Unlock bindings and resolve recovery first.");
+  return Get(l,true,pads,usb,idle);
+ }
+ internal static Devices Register(Layout l,KeeperPads.Device[] pads,Action idle)=>Register(l,pads,Usb,idle);
+ internal static string OrderText(IEnumerable<string> keys)=>string.Join(",",keys.Select((id,i)=>$"{i+1}={id}"));
  static string[] InitialSlots(Layout l,string[] products){
   foreach(var channel in new[]{"LIVE","PTU"}){
    var path=l.Profile(channel);
@@ -36,34 +82,37 @@ internal sealed class Devices(string stamp,string[] last,DeviceRow[] rows){
   throw new InvalidDataException("Connect controllers or launch Star Citizen once to initialize a matching LIVE or PTU profile.");
  }
  public static Devices Get(Layout l,bool update=false)=>Get(l,update,KeeperPads.Devices(),Usb);
- internal static Devices Get(Layout l,bool update,KeeperPads.Device[] pads,Func<string[]> readUsb){
+ internal static Devices Get(Layout l,bool update,KeeperPads.Device[] pads,Func<string[]> readUsb,Action register=null){
   var generation=DeviceGeneration.Current;
   Check(pads.Length>0,"Connect controllers or launch Star Citizen once to initialize.");
-  Check(pads.All(x=>x.product!=Guid.Empty&&x.instance!=Guid.Empty)&&pads.Select(p=>p.product).Distinct().Count()==pads.Length
+  Check(pads.All(x=>x.product!=Guid.Empty&&x.instance!=Guid.Empty)
    &&pads.Select(p=>p.instance).Distinct().Count()==pads.Length,"Duplicate or unknown controller identity. Connect a unique controller set.");
   string stamp=string.Join(",",pads.Select(p=>$"{p.product}/{p.instance}"));
-  string f=Path.Combine(l.Home,"controllers.json");
+  string f=l.Controllers;
+  var keys=Keys(pads.Select(p=>(p.product.ToString(),p.instance.ToString())).ToArray());
   Plain(f);Plain(l.Trust);
   bool missingTrust=!File.Exists(l.Trust),missingInventory=!File.Exists(f);
   var prior=missingInventory?null:JsonSerializer.Deserialize<Inventory>(File.ReadAllText(f));
-  if(!missingInventory)Check(prior?.Version==2&&prior.Devices?.Length==pads.Length&&
+  if(!missingInventory&&register==null)Check(prior?.Version==2&&prior.Devices?.Length==pads.Length&&
    prior.Devices.Select(x=>x.Product+"/"+x.Instance).Order().SequenceEqual(stamp.Split(',').Order()),"Controller inventory does not match connected hardware.");
   string[] initial=null;
-  if(missingTrust||missingInventory){
+  if(register!=null)initial=keys;
+  else if(missingTrust||missingInventory){
    Check(!File.Exists(l.Journal),"Resolve pending recovery before initializing controllers.");
-   initial=InitialSlots(l,pads.Select(x=>x.product.ToString()).ToArray());
+   initial=InitialSlots(l,keys);
   }
-  var trust=missingTrust?new[]{stamp,string.Join(",",initial.Select((id,i)=>$"{i+1}={id}"))}:File.ReadAllText(l.Trust).Trim().Split('|');
-  Check(trust.Length==2 && pads.Length>0 && pads.Select(x=>x.product).Distinct().Count()==pads.Length &&
+  var trust=missingTrust||register!=null?new[]{stamp,OrderText(initial)}:File.ReadAllText(l.Trust).Trim().Split('|');
+  Check(trust.Length==2 && pads.Length>0 &&
    stamp.Split(',').Order().SequenceEqual(trust[0].Split(',').Order()),"Missing, duplicate or changed controller. Reconnect the trusted set.");
-  var last=trust[1].Split(',').Select((s,i)=>{Check(s.StartsWith((i+1)+"="),"Invalid game slots");return Guid.Parse(s.Split('=')[1]).ToString();}).ToArray();
-  Check(last.Order().SequenceEqual(pads.Select(x=>x.product.ToString()).Order()),"Untrusted order");
+  var last=trust[1].Split(',').Select((s,i)=>{Check(s.StartsWith((i+1)+"="),"Invalid game slots");return s[(s.IndexOf('=')+1)..].ToLowerInvariant();}).ToArray();
+  Check(last.Order().SequenceEqual(keys.Order()),"Untrusted order");
   var usb=readUsb();var rows=new List<DeviceRow>();
   foreach(var p in pads){
    string product=p.product.ToString(), key="VID_"+product.Substring(4,4)+"&PID_"+product[..4];
-   var old=prior?.Devices.Single(x=>x.Product==product);
+   var old=prior?.Devices.SingleOrDefault(x=>x.Product==product&&x.Instance==p.instance.ToString());
    string prefix=@"USB\"+key+@"\";
    var matches=usb.Where(x=>x.StartsWith(prefix,StringComparison.OrdinalIgnoreCase)).ToArray();
+   if(matches.Length>1&&keys[rows.Count].Contains('@'))matches=[];
    Check(matches.Length<=1,"USB identity ambiguous");
    var id=matches.FirstOrDefault();string suffix=id?.Split('\\').Last();
    string serial=suffix?.Contains('&')==false?suffix:null;
@@ -71,11 +120,21 @@ internal sealed class Devices(string stamp,string[] last,DeviceRow[] rows){
    string loc=id==null?"":Registry.GetValue(@"HKEY_LOCAL_MACHINE\SYSTEM\CurrentControlSet\Enum\"+id,"LocationInformation","") as string??"";
    var hit=Regex.Match(loc,@"Port_#(\d+)\.Hub_#(\d+)");
    if(hit.Success)loc=$"Hub {int.Parse(hit.Groups[2].Value)}, port {int.Parse(hit.Groups[1].Value)}";
-   rows.Add(new(p.name.Trim(),product,p.instance.ToString(),key,loc,serial,rows.Count+1,Array.IndexOf(last,product)+1));
+   rows.Add(new(p.name.Trim(),product,p.instance.ToString(),key,loc,serial,rows.Count+1,Array.IndexOf(last,keys[rows.Count])+1,old?.Label));
   }
   var now=new Inventory(2,rows.OrderBy(r=>r.LastGameSlot).ToArray());
-  void Stable(){Check(generation==DeviceGeneration.Current,"Controllers changed during initialization. Reconnect and try again.");}
+  void Stable(){register?.Invoke();Check(generation==DeviceGeneration.Current,"Controllers changed during initialization. Reconnect and try again.");}
   Stable();
+  if(register!=null){
+   var oldBytes=missingInventory?null:Read(f);
+   SaveInventory(l,now,Stable);
+   try{Write(l.Trust,Encoding.UTF8.GetBytes(string.Join('|',trust)),Stable);}
+   catch{
+    if(oldBytes!=null)Write(f,oldBytes);else File.Delete(f);
+    throw;
+   }
+   return new(stamp,last,now.Devices);
+  }
   if(missingInventory||update&&!prior.Devices.SequenceEqual(now.Devices)){
    var bytes=JsonSerializer.SerializeToUtf8Bytes(now,new JsonSerializerOptions{WriteIndented=true});
    Write(f,bytes,()=>{Stable();Check(!missingInventory||!File.Exists(f),"Controller inventory changed");});
@@ -99,16 +158,20 @@ internal static class Bindings {
   return doc;
  }
  static Dictionary<int,string> Slots(XmlDocument doc){
-  Dictionary<int,string> slots=new();HashSet<int> seen=new();
+  Dictionary<int,(string Product,string Instance)> slots=new();HashSet<int> seen=new();
   foreach(XmlElement opt in doc.SelectNodes("//options[@type='joystick']")){
    int key=int.Parse(opt.GetAttribute("instance"));
    Check(seen.Add(key),"Duplicate joystick slot");
    if(!opt.HasAttribute("Product"))continue;
    var m=Regex.Match(opt.GetAttribute("Product"),@"\{([0-9a-fA-F-]{36})\}");
-   Check(m.Success,"Missing product GUID");slots.Add(key,Guid.Parse(m.Groups[1].Value).ToString());
+   Check(m.Success,"Missing product GUID");
+   var instance=opt.Attributes.Cast<XmlAttribute>().FirstOrDefault(a=>a.Name.Equals("InstanceGUID",StringComparison.OrdinalIgnoreCase))?.Value;
+   slots.Add(key,(Guid.Parse(m.Groups[1].Value).ToString(),Guid.TryParse(instance,out var guid)&&guid!=Guid.Empty?guid.ToString():null));
   }
-  Check(slots.Count>0 && slots.Values.Distinct().Count()==slots.Count && slots.Keys.Order().SequenceEqual(Enumerable.Range(1,slots.Count)),"Ambiguous or incomplete slots");
-  return slots;
+  Check(slots.Count>0&&slots.Keys.Order().SequenceEqual(Enumerable.Range(1,slots.Count)),"Ambiguous or incomplete slots");
+  var keys=Devices.Keys(slots.OrderBy(x=>x.Key).Select(x=>x.Value).ToArray());
+  Check(keys.All(x=>!x.EndsWith('@'))&&keys.Distinct().Count()==keys.Length,"Identical controllers require distinct instance GUIDs");
+  return keys.Select((key,index)=>(key,index)).ToDictionary(p=>p.index+1,p=>p.key);
  }
  public static string[] Order(byte[] b)=>Slots(Parse(b)).OrderBy(x=>x.Key).Select(x=>x.Value).ToArray();
  public static byte[] Map(byte[] source,string[] target){
@@ -170,14 +233,21 @@ internal sealed class LogState {
  }
 }
 
-internal sealed class IncrementalLogReader(string path,DateTime started){
+internal static class DiskIdentity {
  [StructLayout(LayoutKind.Sequential)]
- struct FileInfoNative {
+ internal struct FileInfoNative {
   public uint Attributes,CreatedLow,CreatedHigh,AccessLow,AccessHigh,WriteLow,WriteHigh,Volume,SizeHigh,SizeLow,Links,IndexHigh,IndexLow;
  }
  [DllImport("kernel32.dll",SetLastError=true)]
- static extern bool GetFileInformationByHandle(Microsoft.Win32.SafeHandles.SafeFileHandle handle,out FileInfoNative info);
- FileInfoNative previous;
+ internal static extern bool GetFileInformationByHandle(Microsoft.Win32.SafeHandles.SafeFileHandle handle,out FileInfoNative info);
+ internal static string Id(FileStream file){
+  if(!GetFileInformationByHandle(file.SafeFileHandle,out var info))throw new IOException("File identity unavailable");
+  return $"{info.Volume:X8}-{info.IndexHigh:X8}{info.IndexLow:X8}-{info.CreatedHigh:X8}{info.CreatedLow:X8}";
+ }
+}
+
+internal sealed class IncrementalLogReader(string path,DateTime started){
+ DiskIdentity.FileInfoNative previous;
  LogState state=new();
  string tail="";
  Marker cached;
@@ -185,7 +255,7 @@ internal sealed class IncrementalLogReader(string path,DateTime started){
  public int Revision {get;private set;}
  public Marker Poll(){
   using var f=new FileStream(path,FileMode.Open,FileAccess.Read,FileShare.ReadWrite|FileShare.Delete);
-  if(!GetFileInformationByHandle(f.SafeFileHandle,out var info))throw new IOException("Log identity unavailable");
+  if(!DiskIdentity.GetFileInformationByHandle(f.SafeFileHandle,out var info))throw new IOException("Log identity unavailable");
   Check(info.SizeHigh==0&&info.SizeLow<=1048576,"Startup log window closed");
   long size=info.SizeLow;
   if(size<Offset||info.Volume!=previous.Volume||info.IndexLow!=previous.IndexLow||info.IndexHigh!=previous.IndexHigh||

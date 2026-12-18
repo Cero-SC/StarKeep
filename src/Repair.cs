@@ -20,11 +20,13 @@ internal static class Recovery {
    var h=Digest(path);Check(h==x.Before || h==x.After,"Newer edits preserved. Manual recovery needed.");
    return (path,bytes,x,restore:h!=x.Before);
   }).ToArray();
+  guard();BindingGuard.PrepareForWrite(l);
+  using var recovery=BindHistory.Capture(l,work.Where(t=>t.restore).ToDictionary(e=>e.x.Channel,e=>Read(e.path)),true);
   foreach(var e in work.Where(t=>t.restore)){
    Write(e.path,e.bytes,()=>{guard();Check(Digest(e.path)==e.x.After && Digest(l.Journal)==Hash(b),"Recovery inputs changed");});
   }
   Check(work.All(e=>Digest(e.path)==e.x.Before) && Digest(l.Journal)==Hash(b),"Recovery verification failed");
-  File.Delete(l.Journal);
+  File.Delete(l.Journal);recovery?.Complete();
  }
 }
 internal sealed class Marks {
@@ -44,7 +46,8 @@ internal sealed class Session : IDisposable {
  [DllImport("kernel32.dll")] static extern uint WaitForSingleObject(SafeProcessHandle handle,uint timeout);
  [DllImport("kernel32.dll")] static extern bool GetProcessTimes(SafeProcessHandle handle,out long created,out long exited,out long kernel,out long user);
  readonly SafeProcessHandle handle;
- public int ControllerCount,RepairMilliseconds;
+ public int ControllerCount,RepairMilliseconds,InstalledChannels;
+ public string LockReason;
  public string LastRepairSummary {get;set;}
  Session(Layout paths,Process p,string ch,string exe){
   l=paths;Pid=p.Id;Started=p.StartTime.ToUniversalTime();Channel=ch;Exe=exe;
@@ -75,7 +78,7 @@ internal sealed class Session : IDisposable {
  }
  public bool Current()=>WaitForSingleObject(handle,0)==258; // WAIT_TIMEOUT on the original process object
  public void Guard(){
-  Check(!File.Exists(l.Pause)&&Current()&&!KeeperTransaction.Competing(),"Game session or controller manager changed");
+  Check(l.Rebind&&Current()&&!KeeperTransaction.Competing(),"Game session or controller manager changed");
  }
  public void Dispose()=>handle.Dispose();
 }
@@ -122,8 +125,11 @@ internal sealed class Repair : IDisposable {
   }
   marks.Mark("selected");
   if(keys.Count==0)return false;
+  BindingGuard.PrepareForWrite(l);
   try{
-   tx.Begin();marks.Mark("queued");permit();marks.Mark("recheck");tx.WaitReady();marks.Mark("staged");
+   tx.Begin();marks.Mark("queued");permit();marks.Mark("recheck");
+   using var capture=BindHistory.Capture(l,states.Where(s=>keys.Contains(s.Key)).ToDictionary(s=>s.Key,s=>s.Original));
+   tx.WaitReady();marks.Mark("staged");
    tx.Record();marks.Mark("journal");
    foreach(var key in keys.OrderBy(k=>k!=active)){
     if(key!=active){
@@ -136,7 +142,7 @@ internal sealed class Repair : IDisposable {
     tx.Commit(key,m.Engine.AddMilliseconds(1450),WithinWindow);
     marks.Mark(key+"Verified");
    }
-   tx.Finish();marks.Mark("complete");
+   tx.Finish();marks.Mark("complete");capture.Complete();
    return true;
   }catch{
    if(tx.Recorded && File.Exists(l.Journal)){
@@ -147,11 +153,34 @@ internal sealed class Repair : IDisposable {
  }
  public void Dispose()=>tx.Dispose();
  public static string Run(Layout l,Session game,CancellationToken token){
-  if(File.Exists(l.Pause))return "Automatic repair paused";
+  if(!l.GuardEnabled)return "Binding Guard paused";
+  void VerifySession(){
+   token.ThrowIfCancellationRequested();
+   Check(game.Current()&&!KeeperTransaction.Competing()&&!File.Exists(l.Journal),"Session changed or pending recovery");
+  }
+  VerifySession();
+  string Protect(string reason){
+   if(l.Protect&&BindingGuard.Lock(l,reason,VerifySession)>0)game.LockReason=reason;
+   return game.LockReason??"Controller mismatch · check connected devices";
+  }
+  if(l.Protect){
+   var issue=BindingGuard.Mismatch(l,KeeperPads.Devices());
+   if(issue!=null)return Protect(issue);
+   if(File.Exists(l.Locks))return Protect("Previous lock retained · protected from reset");
+  }
+  if(!l.Rebind)return "Auto-Rebinding paused";
+  try{return RunVerified(l,game,token);}
+  catch(InvalidDataException e) when(l.Protect&&(File.Exists(l.Trust)||File.Exists(l.Controllers))&&(e.Message.Contains("controller",StringComparison.OrdinalIgnoreCase)||
+   e.Message.Contains("joystick",StringComparison.OrdinalIgnoreCase)||e.Message.Contains("USB",StringComparison.OrdinalIgnoreCase))){
+   return Protect("Controller mismatch · protected from reset");
+  }
+ }
+ static string RunVerified(Layout l,Session game,CancellationToken token){
   token.ThrowIfCancellationRequested();game.Guard();
   using var snapshot=new ControllerSnapshot(l);
   var pads=snapshot.Pads;game.ControllerCount=pads.Rows.Length;var path=Path.Combine(l.Root(game.Channel),"Game.log");
   using var repair=new Repair(l,game.Channel,pads);
+  game.InstalledChannels=repair.states.Count;
   snapshot.Verify(preparing:true);
   var reader=new IncrementalLogReader(path,game.Started);
   string result="Timed out waiting for fresh controller order";
@@ -177,7 +206,8 @@ internal sealed class Repair : IDisposable {
     token.ThrowIfCancellationRequested();game.Guard();
     snapshot.Verify();logGate();
    }
-   bool changed=repair.Commit(marker,Permit,marks);
+   var resolved=pads.Resolve(marker.Order);
+   bool changed=repair.Commit(marker with{Order=resolved},Permit,marks);
    var tx=repair.tx;
    if(changed){
     result="Updated file during startup; in-game result unconfirmed";
@@ -190,7 +220,7 @@ internal sealed class Repair : IDisposable {
    snapshot.Verify();
    snapshot.Dispose();
    if(Digest(l.Trust)==snapshot.TrustHash){
-    var next=pads.Stamp+"|"+string.Join(",",marker.Order.Select((x,i)=>$"{i+1}={x}"));
+    var next=pads.Stamp+"|"+Devices.OrderText(resolved);
     if(File.ReadAllText(l.Trust).Trim()!=next)Write(l.Trust,System.Text.Encoding.UTF8.GetBytes(next),()=>Check(Digest(l.Trust)==snapshot.TrustHash,"Trust file changed"));
    }
    return result;

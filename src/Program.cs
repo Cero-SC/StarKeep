@@ -98,25 +98,40 @@ internal sealed class KeeperApp:ApplicationContext {
   dash.Space=Image.FromFile(Path.Combine(ui,"orbit.jpg"));
   dash.FormClosing+=(_,e)=>{if(e.CloseReason==CloseReason.UserClosing && !closing){e.Cancel=true;dash.Hide();}};
   dash.Command+=Command;
-  dash.InventoryChanged+=(_,_)=>{if(dash.Armed&&!dash.InGame){devices.Stop();devices.Start();}};
-  devices.Tick+=(_,_)=>{devices.Stop();Inventory();};
+  dash.InventoryChanged+=(_,_)=>{if(!dash.InGame&&(dash.Armed||File.Exists(l.Locks))){devices.Stop();devices.Start();}};
+  devices.Tick+=(_,_)=>{
+   devices.Stop();
+   try{if(File.Exists(l.Locks))BindingGuard.Reconnected(l,Session.Any(),KeeperPads.Devices());}
+   catch(Exception e){l.Log("Reconnect check: "+e.Message);}
+   Inventory();Refresh();
+  };
   retry.Tick+=(_,_)=>{retry.Stop();if(events?.Fault==true)Watch();Probe(false);};
   fallback.Tick+=(_,_)=>Probe(false);
   if(!File.Exists(l.Profile("LIVE"))&&File.Exists(l.Profile("PTU")))dash.Channel="PTU";
-  dash.AutoFix=!File.Exists(l.Pause);dash.WindowsWatch=File.Exists(l.Signal);
+  ReadGuard();dash.WindowsWatch=File.Exists(l.Signal);
   cloud=File.Exists(l.Cloud)?File.ReadAllText(l.Cloud).Trim():"";dash.CloudText=cloud==""?"Off":"Copy pending";
-  Add("Open Dashboard","open");Add("Play via RSI Launcher","play");Add("Watch launches and controllers","guard");
-  Add("Start session now","refresh");Add("Extra process check (2 seconds)","windows");Add("Correct controller order on launch","auto");
+  Add("Open Dashboard","open");Add("Play via RSI Launcher","play");Add("Watch launches and controllers","watch");
+  Add("Start session now","refresh");Add("Extra process check (2 seconds)","windows");Add("Binding Guard","guard");Add("Auto-Rebinding","auto");
+  Add("Lock Bindings on Mismatch","lock");Add("Controller Hub","hub");
+  Add("Unlock Bindings","unlock");Add("Restore Previous Binds","previous");
   Add("Save profile…","save");Add("Load profile…","load");Add("Open local backups","folder");Add("Restore a snapshot…","restore");
   Add("Choose library folder…","library");
   Add("Recover interrupted repair","recovery");Add("Past exports","exports");Add("Choose cloud folder…","cloud");Add("Turn off cloud copy","off");Add("Exit Keeper","quit");
   menu.Opening+=(_,_)=>{Poll();foreach(ToolStripMenuItem item in menu.Items){
    if(item.Name=="play")item.Text=dash.Running?"Running":"Play via RSI Launcher";
-   item.Checked=item.Name switch{"guard"=>dash.Armed,"auto"=>dash.AutoFix,"windows"=>dash.WindowsWatch,_=>false};
-   item.Enabled=item.Name switch{"play"=>!dash.Running&&!dash.Pending,"guard" or "auto" or "library" or "load" or "restore" or "recovery"=>!dash.InGame&&!monitoring,"off"=>cloud.Length!=0,_=>true};
+   item.Checked=item.Name switch{"watch"=>dash.Armed,"guard"=>dash.GuardEnabled,"lock"=>dash.LockOnMismatch,"auto"=>dash.AutoFix,"windows"=>dash.WindowsWatch,_=>false};
+   item.Enabled=item.Name switch{
+    "play"=>!dash.Running&&!dash.Pending,
+    "previous"=>dash.HasPrevious&&!dash.InGame&&!monitoring&&!dash.Pending,
+    "unlock"=>dash.Locked&&!repairing,
+    "auto" or "lock"=>dash.GuardEnabled&&!dash.InGame&&!monitoring,
+    "library"=>!dash.Locked&&!dash.InGame&&!monitoring&&!dash.Pending,
+    "watch" or "guard" or "load" or "restore" or "recovery"=>!dash.InGame&&!monitoring,
+    "off"=>cloud.Length!=0,_=>true};
   }};
   tray.Icon=trayIcon;tray.Text="SC Settings Keeper "+KeeperDashboard.Release;tray.ContextMenuStrip=menu;tray.DoubleClick+=(_,_)=>Command("open");
   if(!testing){
+   ReleaseIdle("startup");
    presence.Tick+=(_,_)=>{
     var apps=RunningApps.Read();
     if(apps.Game&&!monitoring&&dash.Armed)Probe(false);
@@ -137,9 +152,19 @@ internal sealed class KeeperApp:ApplicationContext {
   else if(dash.WindowState==FormWindowState.Minimized)dash.WindowState=FormWindowState.Normal;
   Refresh();dash.Show();dash.Activate();
  }
+ void ReadGuard(){
+  dash.GuardEnabled=l.GuardEnabled;dash.AutoFix=!File.Exists(l.Pause);dash.LockOnMismatch=!File.Exists(l.NoLock);
+ }
+ void ReleaseIdle(string why){
+  if(!File.Exists(l.Locks))return;
+  try{BindingGuard.RecoverIdle(l,Session.Any(),why);}
+  catch(Exception e){l.Log("Guard recovery: "+e.Message);toast.Show("Unlock needed",e.Message,false,true);}
+ }
  void Refresh(){
   Poll();
   dash.Pending=File.Exists(l.Journal);
+  dash.Locked=File.Exists(l.Locks);dash.Repairing=repairing;
+  try{dash.HasPrevious=BindHistory.Previous(l)!=null;}catch(Exception){dash.HasPrevious=false;}
   dash.ChannelFolder=l.Root(dash.Channel);
   try{dash.ActiveProfile=store.Active(dash.Channel);}catch(Exception){dash.ActiveProfile="State unavailable";}
   dash.Cloud=cloud.Length!=0;dash.Folder=cloud;dash.CopyProblem=dash.CloudText.StartsWith("Copy pending");
@@ -154,12 +179,12 @@ internal sealed class KeeperApp:ApplicationContext {
    var pads=Devices.Get(l,true);
    dash.PadText=pads.Label;ready=true;dash.Summary=pads.Rows.Length+" trusted devices connected";
    dash.Issue=KeeperTransaction.Competing()?"Close SCLC before launch":"";
-   dash.Info=dash.Issue!=""?"SCLC is running. Close it before launch.":dash.AutoFix?"Keeper confirms the game order at launch.":"Automatic repair paused. Backups remain enabled.";
+   dash.Info=dash.Issue!=""?"SCLC is running. Close it before launch.":dash.GuardEnabled&&dash.AutoFix?"Keeper confirms the game order at launch.":"Automatic repair paused. Backups remain enabled.";
   }catch(Exception e){
    dash.Issue="Check controllers";dash.Summary="Automatic correction paused";dash.Info=e.Message;dash.PadText="";
    try{
     var actual=KeeperPads.Devices();var known=JsonSerializer.Deserialize<Inventory>(File.ReadAllText(Path.Combine(l.Home,"controllers.json")));
-    dash.PadText=string.Join(Environment.NewLine,known.Devices.Select(p=>$"JS{p.LastGameSlot}   {p.Name}   /   "+(actual.Count(d=>d.instance.ToString()==p.Instance && d.product.ToString()==p.Product)==1?"Connected":"Missing")));
+    dash.PadText=string.Join(Environment.NewLine,known.Devices.Select(p=>$"JS{p.LastGameSlot}   {p.Display}   /   "+(actual.Count(d=>d.instance.ToString()==p.Instance && d.product.ToString()==p.Product)==1?"Connected":"Missing")));
    }catch{}
   }
   Refresh();
@@ -255,17 +280,23 @@ internal sealed class KeeperApp:ApplicationContext {
    repairing=false;
    if(game.LastRepairSummary!=null)dash.RecordRepair(game.Channel,game.LastRepairSummary);
    bool fixedSlots=result.StartsWith("Updated file"),matched=result=="Already matched";
-   if(fixedSlots)toast.Show($"{channel} keybinds applied",$"{game.ControllerCount} controllers aligned · {game.RepairMilliseconds} ms");
+   if(game.LockReason!=null){
+    dash.Issue="Bindings locked";dash.Info=game.LockReason;
+    toast.Show($"{channel} bindings locked",game.LockReason,false,true);
+   }
+   else if(fixedSlots)toast.Show($"{channel} keybinds applied",game.InstalledChannels>1?$"All channels aligned · {game.RepairMilliseconds} ms":$"{game.ControllerCount} controllers aligned · {game.RepairMilliseconds} ms");
    else if(matched)toast.Show($"{channel} keybinds verified",$"{game.ControllerCount} controllers ready · order matched");
    else{
     dash.Issue="Check controllers";dash.Info=result;
     toast.Show($"{channel} keybinds check",result,false,true);
    }
+   Refresh();
    var stable=new Stability();bool started=false,exiting=false;long endBy=0;
    while(!ct.IsCancellationRequested){
     bool live=Session.Any();
     if(live&&(!game.Current()||exiting))throw new IOException("Session changed. Previous exit save unconfirmed.");
     if(!live&&!exiting){
+     ReleaseIdle("game exit");
      exiting=true;stable.Reset();endBy=Environment.TickCount64+45000;
      toast.Show($"Backing up {channel} settings…","Game closed · waiting for files to settle",true);
     }
@@ -305,6 +336,7 @@ internal sealed class KeeperApp:ApplicationContext {
   }finally{
    game.Dispose();repairing=false;monitoring=false;
    if(!closing){
+    ReleaseIdle("session ended");
     Poll();dash.Issue="";dash.Status="Watching for LIVE or PTU";Watch();Inventory();Refresh();
     if(Session.Any())retry.Start();
    }
@@ -331,6 +363,7 @@ internal sealed class KeeperApp:ApplicationContext {
  void ChangeLibrary(string path){
   Session.Idle();
   Check(!monitoring&&!repairing&&!File.Exists(l.Journal),"Close the game and resolve recovery first.");
+  Check(!File.Exists(l.Locks),"Unlock bindings before switching libraries.");
   var library=Discovery.Library(path);
   Check(library!=null,"Select a StarCitizen library with a LIVE or PTU folder.");
   var next=l with{Base=library};
@@ -349,14 +382,40 @@ internal sealed class KeeperApp:ApplicationContext {
    switch(id){
     case "history":case "channel":break;
     case "open":Open();break;
-    case "guard":Arm(!dash.Armed);break;
+    case "watch":Arm(!dash.Armed);break;
+    case "guard":
+     Check(!monitoring&&!dash.InGame,"Wait for the current session to finish.");
+     Text(l.Master,l.GuardEnabled?"off":"on");ReadGuard();Inventory();break;
+    case "lock":
+     Check(l.GuardEnabled&&!monitoring&&!dash.InGame,"Enable Binding Guard and close the game first.");
+     if(File.Exists(l.NoLock))File.Delete(l.NoLock);else Text(l.NoLock,"off");
+     ReadGuard();break;
+    case "unlock":
+     Check(!repairing,"Wait for the controller check to finish.");
+     Check(File.Exists(l.Locks),"There are no Keeper locks to release.");
+     int released=BindingGuard.Unlock(l,"manual unlock");
+     dash.Issue="";toast.Show("Bindings unlocked",$"{released} channel(s) released");break;
+    case "previous":
+     Session.Idle();Check(!monitoring&&!File.Exists(l.Journal),"Close the game and resolve recovery first.");
+     var previous=BindHistory.Previous(l);
+     Check(previous!=null,"No previous bindings for this library.");
+     if(Ask($"Restore previous bindings from {Path.GetFileNameWithoutExtension(previous)} UTC? Current bindings will be backed up first.")){
+      BindHistory.Restore(l,previous,Session.Idle);Inventory();
+      toast.Show("Previous bindings restored","Controller files verified");
+     }
+     break;
+    case "hub":
+     using(var hub=new ControllerHubDialog(l,KeeperPads.Devices,()=>{
+      Session.Idle();Check(!monitoring&&!closing,"Wait for the current session to finish.");
+     }){Icon=appIcon})hub.ShowDialog(dash.Visible?dash:null);
+     Inventory();break;
     case "refresh":if(!dash.InGame)Arm(true);break;
     case "play":
      Poll();if(dash.Running)break;
      Check(!monitoring,"Waiting for settings to settle.");
      Check(!KeeperTransaction.Competing()&&!File.Exists(l.Journal),"Close SCLC and resolve pending repairs first.");
      Arm(true);Poll();if(dash.Running||monitoring)break;
-     Check(events!=null&&!events.Fault && (ready||!dash.AutoFix),WatchMessage(dash.Info));
+     Check(events!=null&&!events.Fault && (ready||!l.Rebind||l.Protect&&File.Exists(l.Controllers)),WatchMessage(dash.Info));
      var exe=Discovery.LauncherPath(l);
      Check(File.Exists(exe),"Open the official RSI Launcher manually.");
      Process.Start(new ProcessStartInfo(exe){UseShellExecute=true,WorkingDirectory=Path.GetDirectoryName(exe)})?.Dispose();
@@ -372,6 +431,8 @@ internal sealed class KeeperApp:ApplicationContext {
      Directory.CreateDirectory(folder);Process.Start(new ProcessStartInfo(folder){UseShellExecute=true})?.Dispose();break;
     case "auto":
      Check(!monitoring&&!dash.InGame,"Wait for this session to finish.");
+     Check(l.GuardEnabled,"Enable Binding Guard first.");
+     Text(l.Master,"on");
      if(dash.AutoFix)Text(l.Pause,"paused");else File.Delete(l.Pause);
      dash.AutoFix=!File.Exists(l.Pause);Inventory();break;
     case "windows":

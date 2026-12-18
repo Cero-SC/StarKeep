@@ -42,6 +42,10 @@ partial class Tests {
    using var repair=new Repair(l,key,devices);
    Check(repair.Commit(new Marker(DateTime.UtcNow,DateTime.UtcNow,ids),()=>{},new Marks()),"single channel repair");
    Check(Digest(l.Profile(key))==Hash(original(key)),"single channel exact restore");
+   var group=BindHistory.Previous(l);
+   Check(group!=null&&File.Exists(group[..^5]+"-"+key+".xml"),"single snapshot");
+   BindHistory.Restore(l,group,()=>{});
+   Check(Bindings.Order(Read(l.Profile(key))).SequenceEqual(ids.Reverse()),"single undo");
   }
   var roaming=Directory.CreateDirectory(Path.Combine(tmp,"rsilauncher")).FullName;
   var disk=Path.Combine(tmp,"disk");
@@ -116,12 +120,17 @@ partial class Tests {
    Check(libraryPath.AutoEllipsis&&libraryPath.Text==root&&tips.GetToolTip(libraryPath)==root,"library path and tooltip");
   }
   Click("chkAuto","auto");Click("chkGuard","guard");Click("chkWindows","windows");
+  Click("chkLock","lock");Click("chkWatch","watch");
+  foreach(var id in new[]{"hub","previous","unlock"}){Click(id,id);Click(id,id,index:1);}
+  dash.GuardEnabled=false;dash.Render();
+  foreach(var id in new[]{"chkLock","chkAuto"})Check(!dash.Controls.Find(id,true).Single().Enabled,"master gate "+id);
+  dash.GuardEnabled=true;dash.Render();
   foreach(var id in new[]{"cloud","off","recovery","exports","library"})Click(id,id);
   foreach(var id in new[]{"gear","settings","cloudStatus"}){Click("tabOverview",page:0);Click(id,page:1);}
   Click("minimize");Check(dash.WindowState==FormWindowState.Minimized,"minimize");
   Click("close");Check(!dash.Visible&&!dash.IsDisposed,"tray close");
   Check(tested.SetEquals(controls),"untested control");
-  var commands="open play guard refresh windows auto save load folder restore library recovery exports cloud off quit".Split(' ');
+  var commands="open play watch guard lock hub previous unlock refresh windows auto save load folder restore library recovery exports cloud off quit".Split(' ');
   Check(commands.Order().SequenceEqual(app.MenuCommands.Select(i=>i.Name).Order()),"tray command coverage");
   foreach(var item in app.MenuCommands){routed=null;item.PerformClick();Check(item.Name==routed,"tray command "+item.Name);}
   using(var events=new KeeperEvents(dash,()=>{},()=>{},[],"Keeper-Test-"+Guid.NewGuid().ToString("N"))){}
@@ -168,7 +177,7 @@ partial class Tests {
    Check(error==null?proc.ExitCode==0:proc.ExitCode==1&&diagnostic.Contains(error),"sandbox installer "+remove+" "+diagnostic);
   }
   Execute(false,"Missing directory for --install-dir",true);
-  using var portable=ZipFile.OpenRead(Path.Combine(Path.GetDirectoryName(exe),"..","SCSettingsKeeper-3.3.0-portable.zip"));
+  using var portable=ZipFile.OpenRead(Path.Combine(Path.GetDirectoryName(exe),"..","SCSettingsKeeper-3.4.0-portable.zip"));
   Check(portable.Entries.Count==4,"portable payload");
   var conflict=Path.Combine(sandbox,portable.Entries.Last().FullName);
   Text(conflict,"existing content");

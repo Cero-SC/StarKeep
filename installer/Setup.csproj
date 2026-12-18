@@ -13,7 +13,7 @@
     <EnableSingleFileAnalyzer>false</EnableSingleFileAnalyzer>
     <DebugType>embedded</DebugType>
     <AssemblyName>SCSettingsKeeper-Setup</AssemblyName>
-    <Version>3.3.0</Version>
+    <Version>3.4.0</Version>
     <ApplicationIcon>../Interface/Keeper.ico</ApplicationIcon>
     <Stage>$(MSBuildThisFileDirectory)obj\$(Configuration)\payload</Stage>
     <Portable>$(MSBuildThisFileDirectory)..\artifacts\SCSettingsKeeper-$(Version)-portable.zip</Portable>

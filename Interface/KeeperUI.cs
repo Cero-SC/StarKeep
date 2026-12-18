@@ -4,6 +4,7 @@ using System.Runtime.InteropServices;
 public sealed class KeeperDashboard : Form {
  public event EventHandler InventoryChanged;
  public event Action<string> Command;
+ public bool GuardEnabled=true,LockOnMismatch=true,Locked,HasPrevious,Repairing;
  public bool Armed,InGame,LauncherOpen,Waiting,AutoFix,Cloud,WindowsWatch,Pending,CopyProblem;
  public string Status="",Summary="",Info="",PadText="",CloudText="",Folder="",Saved="",Channel="LIVE",ActiveProfile="Base Profile",Issue="";
  public int Page {get;private set;}
@@ -19,7 +20,7 @@ public sealed class KeeperDashboard : Form {
  int S(int dip)=>metrics.S(dip);
  Font Face(int size)=>metrics.Face(size,size>=15);
  internal bool Running=>LauncherOpen||InGame;
- internal string PillText=>Alert!=""?"Attention":InGame?"In Game":LauncherOpen?"Launcher Open":Armed?"Monitoring":"Ready";
+ internal string PillText=>Locked?"Bindings locked":Alert!=""?"Attention":InGame?"In Game":LauncherOpen?"Launcher Open":Armed?"Monitoring":"Ready";
  const ControlStyles Painting=ControlStyles.OptimizedDoubleBuffer|ControlStyles.AllPaintingInWmPaint|ControlStyles.UserPaint|ControlStyles.ResizeRedraw;
  readonly List<Action> bindings=new();
 
@@ -357,7 +358,7 @@ public sealed class KeeperDashboard : Form {
   else Render();
  }
  public void SetFiles(string[] files)=>history=files;
- string Alert=>Pending?"Recovery pending · Open Settings":Issue!=""?Issue:CopyProblem?"Cloud copy pending":"";
+ string Alert=>Locked?"Bindings locked · Unlock in Settings":Pending?"Recovery pending · Open Settings":Issue!=""?Issue:CopyProblem?"Cloud copy pending":"";
  sealed class StatusPill : HudLabel {
   protected override void PaintLabelSurface(PaintEventArgs e){
    base.PaintLabelSurface(e);
@@ -415,7 +416,7 @@ public sealed class KeeperDashboard : Form {
   return header;
  }
  Grid Rail(){
-  var rail=Table([1],[-164,-76,1,-38,-28]);
+  var rail=Table([1],[-164,-76,1,-46,-54,-38,-28]);
   var channels=Table([1],[-38,1,1],true);
   channels.Padding=new Padding(S(13),S(8),S(13),S(12));
   channels.Put(Caption("Channels",17));
@@ -432,8 +433,14 @@ public sealed class KeeperDashboard : Form {
   play.Margin=new Padding(0,S(16),0,0);rail.Put(play,0,1);
   var pill=new StatusPill{Name="pill",Font=Face(14),TextAlign=ContentAlignment.MiddleCenter,Dock=DockStyle.Fill,
    Margin=new Padding(S(6),0,S(6),0),BackColor=Ink(0x081524)};
-  rail.Put(pill,0,3);
-  rail.Put(Caption("v"+Release,12,Muted,ContentAlignment.MiddleCenter),0,4);
+  var previous=ActionButton("Restore Previous Binds","previous");
+  var unlock=ActionButton("Unlock Bindings","unlock");
+  previous.Margin=new Padding(S(4),0,S(4),S(8));
+  unlock.Margin=new Padding(S(4),0,S(4),S(16));
+  rail.Put(previous,0,3);rail.Put(unlock,0,4);
+  bindings.Add(()=>{Enable(previous,HasPrevious&&!InGame&&!Pending&&!Repairing);Enable(unlock,Locked&&!Repairing);});
+  rail.Put(pill,0,5);
+  rail.Put(Caption("v"+Release,12,Muted,ContentAlignment.MiddleCenter),0,6);
   bindings.Add(()=>{
    SetText(play,Running?"Running":"Play");Enable(play,!Running&&!Pending);play.UpdateMode(Running?1:0);
    SetText(pill,"●   "+PillText);Hint(pill,Alert==""?Info:Alert+" "+Info);
@@ -478,7 +485,7 @@ public sealed class KeeperDashboard : Form {
   Row(1,"Active profile",()=>ActiveProfile,()=>0x96dbff);
   Row(2,"Channel status",()=>Pending?"Recovery pending":InGame&&GameChannel==Channel?"In game":
    InGame&&GameChannel!=""?"Standby":Issue!=""?Issue:Armed?"Monitoring":"Paused",()=>Alert!=""?Gold:Armed?Green:Muted,()=>Info);
-  Row(3,"Auto-Repair",()=>AutoFix&&Armed&&!Pending?"Active":"Paused",()=>AutoFix&&Armed&&!Pending?Green:Muted);
+  Row(3,"Binding Guard",()=>Locked?"Bindings locked":!GuardEnabled||!Armed||Pending?"Paused":AutoFix?"Auto-Rebinding":"Monitoring",()=>Locked?Gold:GuardEnabled&&Armed&&!Pending?Green:Muted);
   Row(4,"Last repair",()=>LastRepairSummary);
   Row(5,"Last backup",()=>Saved==""?"No snapshot yet":Saved);
   Row(6,"Cloud sync",()=>Cloud?CloudText:"Off",()=>CopyProblem?Gold:Cloud?White:Muted);
@@ -487,10 +494,12 @@ public sealed class KeeperDashboard : Form {
   var controllers=Table([1],[-34,1,1,1],true);
   controllers.Padding=new Padding(S(18),S(7),S(18),S(9));
   overview.Put(controllers,0,2);
-  var title=Table([-158,1],[1]);
+  var title=Table([-124,1,-138],[1]);
   title.Put(Caption("Controllers",18));
   var summary=Caption("",13,Muted,ContentAlignment.MiddleRight);
-  title.Put(summary,1);controllers.Put(title);
+  var hub=ActionButton("Controller Hub","hub");
+  hub.Margin=new Padding(S(8),0,0,S(2));
+  title.Put(summary,1);title.Put(hub,2);controllers.Put(title);
   var rows=new List<(Label slot,Label name,ConnectionDot dot)>();
   for(int i=0;i<3;i++){
    var row=Table([-66,1,-28],[1]);
@@ -527,19 +536,30 @@ public sealed class KeeperDashboard : Form {
   return name.Length==0?Path.GetPathRoot(path)??path:name;
  }
  Grid Settings(){
-  var panel=Table([1],[-40,1,1,1,1,-48,-40],true);
+  var panel=Table([1],[-38,1,1,1,1,1,-46,-34,-46,-38],true);
   panel.Put(Caption("Settings",20));
   void Toggle(int row,string text,string id,Func<bool> value){
-   var c=new CheckBox{Name=id switch{"auto"=>"chkAuto","guard"=>"chkGuard",_=>"chkWindows"},Text=text,Checked=value(),AutoCheck=false,Enabled=!InGame||id=="windows",Font=Face(15),
+   var c=new CheckBox{Name="chk"+char.ToUpperInvariant(id[0])+id[1..],Text=text,Checked=value(),AutoCheck=false,Font=Face(15),
     Dock=DockStyle.Fill,BackColor=Ink(0x081524),UseMnemonic=false};
-   bindings.Add(()=>{if(c.Checked!=value())c.Checked=value();Enable(c,!InGame||id=="windows");});
+   bindings.Add(()=>{
+    if(c.Checked!=value())c.Checked=value();
+    Enable(c,(!InGame&&!Repairing||id=="windows")&&(id is not ("auto" or "lock")||GuardEnabled));
+   });
    c.Click+=(_,_)=>Command?.Invoke(id);panel.Put(c,0,row);
   }
-  Toggle(1,"Automatic controller repair on launch","auto",()=>AutoFix);
-  Toggle(2,"Watch launches & controllers","guard",()=>Armed);
-  Toggle(3,"Extra process check (2s)","windows",()=>WindowsWatch);
+  Toggle(1,"Binding Guard","guard",()=>GuardEnabled);
+  Toggle(2,"    Auto-Rebinding","auto",()=>AutoFix);
+  Toggle(3,"    Lock Bindings on Mismatch","lock",()=>LockOnMismatch);
+  Toggle(4,"Watch launches & controllers","watch",()=>Armed);
+  Toggle(5,"Extra process check (2s)","windows",()=>WindowsWatch);
+  var tools=Table([29,31,40],[1]);tools.Margin=new Padding(0,S(4),0,S(4));
+  var unlock=ActionButton("Unlock Bindings","unlock");
+  var previous=ActionButton("Restore Previous Binds","previous");
+  tools.Put(ActionButton("Controller Hub","hub"));tools.Put(unlock,1);tools.Put(previous,2);
+  bindings.Add(()=>{Enable(previous,HasPrevious&&!InGame&&!Pending&&!Repairing);Enable(unlock,Locked&&!Repairing);});
+  panel.Put(tools,0,6);
   var path=Caption(Cloud?"Cloud sync · "+FolderLabel(Folder):"Cloud sync · Off",14,Muted);
-  bindings.Add(()=>{SetText(path,Cloud?"Cloud sync · "+FolderLabel(Folder):"Cloud sync · Off");Hint(path,Folder);});panel.Put(path,0,4);
+  bindings.Add(()=>{SetText(path,Cloud?"Cloud sync · "+FolderLabel(Folder):"Cloud sync · Off");Hint(path,Folder);});panel.Put(path,0,7);
   var actions=Table([1,1,1,1],[1]);
   actions.Put(ActionButton("Cloud Folder","cloud"));
   var off=ActionButton("Disable Sync","off",Cloud);actions.Put(off,1);
@@ -557,12 +577,12 @@ public sealed class KeeperDashboard : Form {
   library.Margin=new Padding(S(4),0,S(4),S(8));
   location.Put(library);location.Put(libraryPath,1);
   bindings.Add(()=>{
-   Enable(library,!InGame&&!Pending);
+   Enable(library,!InGame&&!Pending&&!Locked);
    var root=string.IsNullOrWhiteSpace(ChannelFolder)?"":Path.GetDirectoryName(Path.TrimEndingDirectorySeparator(ChannelFolder))??ChannelFolder;
    SetText(libraryPath,root);Hint(libraryPath,root);
   });
-  panel.Put(location,0,5);
-  panel.Put(actions,0,6);return panel;
+  panel.Put(location,0,8);
+  panel.Put(actions,0,9);return panel;
  }
  Grid Backups(){
   var panel=Table([1],[-38,-30,1,-40],true);
