@@ -36,6 +36,7 @@ partial class Tests{
  void Reject(Action act){try{act();}catch(Exception e){blockedCount++;Console.WriteLine("Blocked "+e.Message);return;}throw new Exception("Should have stopped");}
  Marker Now()=>new(DateTime.UtcNow,DateTime.UtcNow,d.Last.ToArray());
  foreach(var k in keys){Directory.CreateDirectory(Path.GetDirectoryName(l.Profile(k)));Write(l.Profile(k),Orig(k));Text(Path.Combine(l.Root(k),@"USER\Client\0\game.cfg"),"test");}
+ RenderCropTests(tmp);
  MigrationTests(tmp);
  UpdaterTests(tmp);
  AuditTests(tmp,l,store,ids,Orig);
@@ -350,13 +351,54 @@ partial class Tests{
  Console.WriteLine("PASS · 45 offscreen dashboard layouts, repair, backup, restore, stability and toast checks");
  }finally{FixtureRoot=null;Directory.Delete(tmp,true);}
  }
+ static void RenderCropTests(string tmp){
+  var full=new Size(100,80);
+  void Expect(Rectangle crop,Rectangle expected)=>Check(HiddenRender.ClampCrop(crop,full)==expected,"crop "+crop);
+  Expect(new(8,5,72,60),new(8,5,72,60));
+  Expect(new(80,70,40,25),new(80,70,20,10));
+  Expect(new(-7,-5,20,19),new(0,0,13,14));
+  Expect(new(101,81,10,10),Rectangle.Empty);
+  Expect(new(-10,-5,10,5),Rectangle.Empty);
+  Expect(new(100,0,3,12),Rectangle.Empty);
+  Expect(new(4,4,0,9),Rectangle.Empty);
+  Expect(new(4,4,9,0),Rectangle.Empty);
+  Expect(Rectangle.Empty,Rectangle.Empty);
+  Expect(new(5,7,int.MaxValue,int.MaxValue),new(5,7,95,73));
+  foreach(var size in new[]{Size.Empty,new Size(0,30),new Size(30,0),new Size(-1,2)})
+   Check(HiddenRender.ClampCrop(new Rectangle(Point.Empty,full),size)==Rectangle.Empty,"invalid bitmap size "+size);
+  Console.WriteLine("PASS client crop bounds, partial intersections, negative offsets, overflow, empty crops and zero-sized bitmaps");
+
+  string png=Path.Combine(tmp,"client.png");
+  using(var framed=new Form{ShowInTaskbar=false,StartPosition=FormStartPosition.Manual,Location=new(40,40),
+    FormBorderStyle=FormBorderStyle.FixedSingle,ClientSize=new(250,120),BackColor=Color.Navy}){
+   framed.Paint+=(_,e)=>e.Graphics.FillRectangle(Brushes.Cyan,10,10,5,5);
+   HiddenRender.Save(framed,png,clientOnly:true);
+   using var client=new Bitmap(png);
+   Check(client.Size==framed.ClientSize&&client.GetPixel(10,10).ToArgb()==Color.Cyan.ToArgb()&&
+    client.GetPixel(9,10).ToArgb()==Color.Navy.ToArgb(),"normal framed client pixels");
+  }
+  Console.WriteLine("PASS normal hidden client crop preserves dimensions and pixel coordinates");
+  var screen=Screen.PrimaryScreen?.Bounds.Size??new Size(1024,768);
+  var limit=SystemInformation.MaxWindowTrackSize;
+  var requested=new Size(Math.Max(2065,screen.Width+32),Math.Max(1225,limit.Height+32));
+  using var dashboard=new KeeperDashboard{PreviewDpi=168,ShowInTaskbar=false};
+  _=dashboard.Handle;
+  dashboard.ClientSize=requested;
+  Console.WriteLine($"Before hidden render: max track={limit}, window={dashboard.Size}, client={dashboard.ClientSize}");
+  dashboard.RenderToPng(png);
+  using var result=new Bitmap(png);
+  var origin=dashboard.PointToScreen(Point.Empty);
+  Console.WriteLine($"Crop diagnostic: screen={screen}, requested={requested}, bounds={dashboard.Bounds}, client={dashboard.ClientSize}, offset=({origin.X-dashboard.Left},{origin.Y-dashboard.Top}), PNG={result.Size}");
+  Check(!dashboard.Visible&&result.Size==dashboard.ClientSize&&result.Size==requested,"oversized dashboard client dimensions");
+  Console.WriteLine("PASS oversized hidden dashboard client-only PNG at 168 DPI");
+ }
  static void CheckBrand(KeeperDashboard view){
   var dir=Path.Combine(AppContext.BaseDirectory,"Interface");
   var assembly=typeof(KeeperDashboard).Assembly;
   var version=System.Diagnostics.FileVersionInfo.GetVersionInfo(assembly.Location);
   Check(assembly.GetName().Name=="StarKeep"&&view.Text=="StarKeep"&&Tree(view).Any(c=>c is Label&&c.Text=="StarKeep"),"StarKeep title and assembly");
-  Check(assembly.GetName().Version==new Version(3,7,0,0)&&version.FileVersion=="3.7.0.0"&&
-   version.ProductVersion=="3.7.0"&&KeeperDashboard.Release=="3.7.0","release metadata");
+  Check(assembly.GetName().Version==new Version(3,7,1,0)&&version.FileVersion=="3.7.1.0"&&
+   version.ProductVersion=="3.7.1"&&KeeperDashboard.Release=="3.7.1","release metadata");
   var brand=(PictureBox)view.Controls.Find("brand",true).Single();
   using var png=new Bitmap(Path.Combine(dir,"logo.png"));
   Check(png.Width>=256&&brand.Image is Bitmap loaded&&loaded.Size==png.Size&&view.Icon!=null,"brand PNG");
@@ -392,7 +434,7 @@ partial class Tests{
   g.TextRenderingHint=System.Drawing.Text.TextRenderingHint.AntiAliasGridFit;
   g.Clear(Color.FromArgb(17,38,59));
   g.DrawString("StarKeep   /   Starship Delta",heading,Brushes.White,28,20);
-  g.DrawString("v3.7.0     ·     ICO at 100%",label,muted,952,29);
+  g.DrawString("v3.7.1     ·     ICO at 100%",label,muted,952,29);
   g.FillRectangle(light,0,78,1180,316);
   g.FillRectangle(dark,0,394,1180,316);
   int[] sizes=[16,24,32,48,64,128,256];
@@ -420,7 +462,7 @@ partial class Tests{
   g.DrawString("StarKeep title bar   /   96 DPI",label,muted,28,734);
   g.DrawImage(title,new Rectangle(0,772,1180,58),new Rectangle(0,0,1180,58),GraphicsUnit.Pixel);
   sheet.Save(Path.Combine(output,"starship-delta-preview.png"),System.Drawing.Imaging.ImageFormat.Png);
-  Console.WriteLine("PASS v3.7.0 metadata, seven PNG-compressed ICO frames, transparent corners, opaque ring and delta, brand PNG and fallback");
+  Console.WriteLine("PASS v3.7.1 metadata, seven PNG-compressed ICO frames, transparent corners, opaque ring and delta, brand PNG and fallback");
  }
  static void PlacementRegression(){
   var primary=new Rectangle(0,0,2560,1400);

@@ -7,10 +7,10 @@
     <SelfContained>false</SelfContained>
     <PublishReadyToRun>true</PublishReadyToRun>
     <AssemblyName>StarKeep</AssemblyName>
-    <Version>3.7.0</Version>
-    <FileVersion>3.7.0.0</FileVersion>
-    <AssemblyVersion>3.7.0.0</AssemblyVersion>
-    <InformationalVersion>3.7.0</InformationalVersion>
+    <Version>3.7.1</Version>
+    <FileVersion>3.7.1.0</FileVersion>
+    <AssemblyVersion>3.7.1.0</AssemblyVersion>
+    <InformationalVersion>3.7.1</InformationalVersion>
     <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
     <ApplicationIcon>../Interface/Keeper.ico</ApplicationIcon>
     <ImplicitUsings>enable</ImplicitUsings>

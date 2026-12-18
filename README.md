@@ -1,12 +1,12 @@
-# StarKeep 3.7.0
+# StarKeep 3.7.1
 
 [StarKeep](https://github.com/Cero-SC/StarKeep) is an independent Windows x64 tray app for Star Citizen LIVE and PTU. It backs up settings, tracks controllers and can repair changed joystick slot assignments during startup. The dashboard and desktop notices use the Starship Delta icon.
 
 ## Install or run portably
 
-1. From [StarKeep releases](https://github.com/Cero-SC/StarKeep/releases), download `StarKeep-3.7.0-Setup.exe` or `StarKeep-3.7.0-portable.zip` and the matching `SHA256SUMS.txt`.
-2. Run `Get-FileHash .\StarKeep-3.7.0-Setup.exe -Algorithm SHA256` in PowerShell, substituting the ZIP filename for a portable installation. Compare the result with the exact filename in the checksum list before continuing.
-3. Exit any previous version using its tray menu. Run Setup as your Windows user. Choose the Desktop and Start Menu shortcuts you want. Setup includes .NET and installs to `%LOCALAPPDATA%\StarKeep\Versions\3.7.0`. It leaves Windows Startup and earlier versions alone.
+1. From [StarKeep releases](https://github.com/Cero-SC/StarKeep/releases), download `StarKeep-3.7.1-Setup.exe` or `StarKeep-3.7.1-portable.zip` and the matching `SHA256SUMS.txt`.
+2. Run `Get-FileHash .\StarKeep-3.7.1-Setup.exe -Algorithm SHA256` in PowerShell, substituting the ZIP filename for a portable installation. Compare the result with the exact filename in the checksum list before continuing.
+3. Exit any previous version using its tray menu. Run Setup as your Windows user. Choose the Desktop and Start Menu shortcuts you want. Setup includes .NET and installs to `%LOCALAPPDATA%\StarKeep\Versions\3.7.1`. It leaves Windows Startup and earlier versions alone.
 4. For portable use, extract the full ZIP to an empty directory. Keep the `Interface` folder beside `StarKeep.exe`. Both editions use the same per-user data folder.
 
 Close the dashboard to leave protection running. Choose **Open StarKeep** or double-click the tray icon to return. **Exit StarKeep** ends monitoring. To uninstall, use **Settings → Apps → Installed apps → StarKeep**. User profiles, backups and previous versions remain available.
@@ -61,4 +61,4 @@ Use PowerShell from the repository root with the local .NET 10 SDK on Windows x6
 
 The source project retains its internal filename and builds `StarKeep.exe`. Tests use synthetic game files, isolated migration folders, a loopback release server and a disposable installation with shortcuts and registry writes disabled. DPI previews are saved to `renders/v370`.
 
-The build produces `artifacts/StarKeep-3.7.0-portable.zip`. The test build packages `artifacts/setup/StarKeep-Setup.exe`. The Windows release workflow stages the versioned installer, portable ZIP and SHA-256 checksums in `dist` and uses the artifact name `starkeep-windows`.
+The build produces `artifacts/StarKeep-3.7.1-portable.zip`. The test build packages `artifacts/setup/StarKeep-Setup.exe`. The Windows release workflow stages the versioned installer, portable ZIP and SHA-256 checksums in `dist` and uses the artifact name `starkeep-windows`.

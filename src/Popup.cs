@@ -3,6 +3,15 @@ using System.Runtime.InteropServices;
 using Timer=System.Windows.Forms.Timer;
 
 internal static class HiddenRender {
+ [DllImport("user32.dll")] static extern bool SetWindowPos(IntPtr hwnd,IntPtr after,int x,int y,int w,int h,uint flags);
+ internal static Rectangle ClampCrop(Rectangle crop,Size full){
+  if(full.Width<=0||full.Height<=0||crop.Width<=0||crop.Height<=0)return Rectangle.Empty;
+  int left=Math.Max(0,crop.X),top=Math.Max(0,crop.Y);
+  // Avoid overflow in Rectangle.Right and Bottom for extreme offsets.
+  long right=Math.Min(full.Width,(long)crop.X+crop.Width);
+  long bottom=Math.Min(full.Height,(long)crop.Y+crop.Height);
+  return right<=left||bottom<=top?Rectangle.Empty:Rectangle.FromLTRB(left,top,(int)right,(int)bottom);
+ }
  internal static void Save(Form form,string path,bool clientOnly=false){
   if(form.Visible)throw new InvalidOperationException("Rendering requires a hidden form.");
   void Prepare(Control c){
@@ -11,14 +20,32 @@ internal static class HiddenRender {
    foreach(Control child in c.Controls)Prepare(child);
   }
   Prepare(form);
-  using var image=new Bitmap(form.Width,form.Height);
-  form.DrawToBitmap(image,new Rectangle(Point.Empty,form.Size));
-  if(clientOnly){
+  var requested=form.ClientSize;
+  // Windows can cap a hidden HWND at MaxWindowTrackSize while WinForms still
+  // reports the requested client dimensions. Resize only this borderless preview.
+  if(clientOnly&&form.FormBorderStyle==FormBorderStyle.None&&requested.Width>0&&requested.Height>0&&
+     (requested.Width>form.Width||requested.Height>form.Height)){
+   const uint noMove=2,noZOrder=4,noActivate=0x10,noOwnerZOrder=0x200,noSendChanging=0x400;
+   SetWindowPos(form.Handle,IntPtr.Zero,0,0,requested.Width,requested.Height,
+    noMove|noZOrder|noActivate|noOwnerZOrder|noSendChanging);
+   // Use actual bounds even if Windows refused the resize.
+  }
+  var full=form.Size;
+  if(full.Width<=0||full.Height<=0)return;
+  using var image=new Bitmap(full.Width,full.Height);
+  form.DrawToBitmap(image,new Rectangle(Point.Empty,full));
+  // A borderless dashboard already fills the bitmap, independent of desktop placement.
+  if(clientOnly&&form.ClientSize!=full){
    var origin=form.PointToScreen(Point.Empty);
-   var bounds=new Rectangle(origin.X-form.Left,origin.Y-form.Top,form.ClientSize.Width,form.ClientSize.Height);
-   using var client=image.Clone(bounds,image.PixelFormat);
-   client.Save(path,System.Drawing.Imaging.ImageFormat.Png);
-  }else image.Save(path,System.Drawing.Imaging.ImageFormat.Png);
+   var crop=new Rectangle(origin.X-form.Left,origin.Y-form.Top,form.ClientSize.Width,form.ClientSize.Height);
+   var bounds=ClampCrop(crop,full);
+   if(!bounds.IsEmpty){
+    using var client=image.Clone(bounds,image.PixelFormat);
+    client.Save(path,System.Drawing.Imaging.ImageFormat.Png);
+    return;
+   }
+  }
+  image.Save(path,System.Drawing.Imaging.ImageFormat.Png);
  }
 }
 

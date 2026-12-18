@@ -141,7 +141,7 @@ partial class Tests {
   Check(tested.SetEquals(controls),"untested control");
   Check(app.MenuCommands.Single(i=>i.Name=="open").Text=="Open StarKeep"&&
    app.MenuCommands.Single(i=>i.Name=="quit").Text=="Exit StarKeep","StarKeep tray commands");
-  Check(((NotifyIcon)typeof(KeeperApp).GetField("tray",BindingFlags.NonPublic|BindingFlags.Instance).GetValue(app)).Text=="StarKeep 3.7.0","tray brand");
+  Check(((NotifyIcon)typeof(KeeperApp).GetField("tray",BindingFlags.NonPublic|BindingFlags.Instance).GetValue(app)).Text=="StarKeep 3.7.1","tray brand");
   Console.WriteLine("PASS StarKeep tray labels and tooltip");
   var commands="open play watch guard lock hub previous unlock refresh windows auto save load folder restore library recovery exports cloud off update-check quit".Split(' ');
   Check(commands.Order().SequenceEqual(app.MenuCommands.Select(i=>i.Name).Order()),"tray command coverage");
@@ -196,8 +196,8 @@ partial class Tests {
    Check(error==null?proc.ExitCode==0:proc.ExitCode==1&&diagnostic.Contains(error),"sandbox installer "+remove+" "+diagnostic);
   }
   Execute(false,"Missing directory for --install-dir",true);
-  using var portable=ZipFile.OpenRead(Path.Combine(Path.GetDirectoryName(exe),"..","StarKeep-3.7.0-portable.zip"));
-  Check(FileVersionInfo.GetVersionInfo(exe).ProductVersion=="3.7.0"&&portable.Entries.Count==4&&
+  using var portable=ZipFile.OpenRead(Path.Combine(Path.GetDirectoryName(exe),"..","StarKeep-3.7.1-portable.zip"));
+  Check(FileVersionInfo.GetVersionInfo(exe).ProductVersion=="3.7.1"&&portable.Entries.Count==4&&
    portable.GetEntry("StarKeep.exe")!=null&&portable.GetEntry("SCSettingsKeeper.exe")==null,"StarKeep installer and portable payload");
   var conflict=Path.Combine(sandbox,portable.Entries.Last().FullName);
   Text(conflict,"existing content");
