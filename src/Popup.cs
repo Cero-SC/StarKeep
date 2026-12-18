@@ -56,7 +56,8 @@ public sealed class KeeperNotice : Form {
   FormBorderStyle=FormBorderStyle.None;
   ShowInTaskbar=false;
   StartPosition=FormStartPosition.Manual;
-  BackColor=Color.FromArgb(14,26,42);
+  BackColor=Color.FromArgb(8,21,36);
+  animation.Tick+=Animate;
  }
  internal readonly DpiLayout metrics=new();
  internal int? PreviewDpi;
@@ -66,29 +67,88 @@ public sealed class KeeperNotice : Form {
   base.OnHandleCreated(e);
   ApplyDpiMetrics(PreviewDpi??DeviceDpi);
  }
+ readonly Timer animation=new(){Interval=16};
+ long epoch;
+ internal bool Offscreen;
+ internal float AnimationPhase {get;private set;}
+ internal bool Animating=>animation.Enabled;
+ internal bool CanAnimate=>Visible&&!Offscreen&&!Disposing&&!IsDisposed&&!Warning;
+ internal void SetAnimationPhase(float phase){
+  float value=Math.Clamp(phase,0f,1f);
+  if(value==AnimationPhase)return;
+  AnimationPhase=value;
+  Invalidate();
+ }
+ internal void Restart(){
+  animation.Stop();epoch=Environment.TickCount64;AnimationPhase=0;
+  Invalidate();
+  if(CanAnimate)animation.Start();
+ }
+ void Animate(object sender,EventArgs args){
+  if(!CanAnimate){animation.Stop();return;}
+  float elapsed=Environment.TickCount64-epoch;
+  SetAnimationPhase(Busy?(elapsed%1400)/1400:elapsed/850);
+  if(!Busy&&AnimationPhase>=1)animation.Stop();
+ }
+ protected override void OnVisibleChanged(EventArgs e){
+  base.OnVisibleChanged(e);
+  if(Disposing||IsDisposed)return;
+  if(Visible)Restart();else animation.Stop();
+ }
+ protected override void OnHandleDestroyed(EventArgs e){
+  animation.Stop();base.OnHandleDestroyed(e);
+ }
  protected override void Dispose(bool disposing){
+  if(disposing){animation.Stop();animation.Dispose();}
   base.Dispose(disposing);
   if(disposing)metrics.Dispose();
  }
- internal Rectangle Indicator=>new(0,1,Height*2/3,Height-2);
  protected override void OnPaintBackground(PaintEventArgs e){}
  protected override void OnPaint(PaintEventArgs e){
-  e.Graphics.Clear(BackColor);
-  base.OnPaint(e);
   var g=e.Graphics;
-  using var edge=new Pen(Color.FromArgb(56,78,100));
-  g.DrawRectangle(edge,0,0,Width-1,Height-1);
+  g.Clear(BackColor);base.OnPaint(e);
   g.SmoothingMode=SmoothingMode.AntiAlias;
-  g.ScaleTransform(Height/84f,Height/84f);
-  using var pen=new Pen(Warning?Color.FromArgb(255,199,116):Busy?Color.FromArgb(102,186,255):Color.FromArgb(85,224,179),2.2f){
-   StartCap=LineCap.Round,EndCap=LineCap.Round,LineJoin=LineJoin.Round};
+  g.ScaleTransform(Width/452f,Height/84f);
+  var cyan=Color.FromArgb(78,209,255);
+  var accent=Warning?Color.FromArgb(255,189,90):Busy?cyan:Color.FromArgb(85,233,177);
+  float phase=AnimationPhase;
+  using var edge=new Pen(Color.FromArgb(50,80,108));
+  g.DrawRectangle(edge,1,1,450,82);
+  foreach(int x in new[]{2,450})foreach(int y in new[]{2,82}){
+   int dx=x==2?1:-1,dy=y==2?1:-1;
+   foreach(int weight in new[]{5,1}){
+    using var corner=new Pen(Color.FromArgb(weight==1?210:24,cyan),weight);
+    g.DrawLines(corner,new Point[]{new(x,y+dy*10),new(x,y),new(x+dx*15,y)});
+   }
+  }
+  using var pen=new Pen(accent,2.2f){StartCap=LineCap.Round,EndCap=LineCap.Round,LineJoin=LineJoin.Round};
   if(Busy){
-   g.DrawArc(pen,19,30,24,24,-70,275);
-   g.DrawArc(pen,25,36,12,12,50,180);
+   float angle=phase*360-90;
+   float radius=3.8f+1.35f*MathF.Sin(phase*2*MathF.PI);
+   using var glow=new Pen(Color.FromArgb(42,accent),6);
+   using var orb=new SolidBrush(accent);
+   g.DrawEllipse(edge,15,25,32,32);
+   g.DrawArc(glow,15,25,32,32,angle,205);
+   g.DrawArc(pen,15,25,32,32,angle,205);
+   g.DrawArc(pen,20,30,22,22,40-angle,105);
+   g.FillEllipse(orb,31-radius,41-radius,2*radius,2*radius);
   }else{
-   g.DrawEllipse(pen,19,30,24,24);
-   if(Warning){g.DrawLine(pen,31,36,31,42);g.DrawLine(pen,31,47,31,48);}
-   else g.DrawLines(pen,new Point[]{new(25,42),new(29,46),new(37,38)});
+   g.DrawEllipse(pen,16,26,30,30);
+   if(Warning){g.DrawLine(pen,31,34,31,43);g.DrawLine(pen,31,48,31,48.5f);}
+   else g.DrawLines(pen,new Point[]{new(24,41),new(29,46),new(38,36)});
+  }
+  using var track=new SolidBrush(Color.FromArgb(Busy?46:178,accent));
+  g.FillRectangle(track,18,78,416,2);
+  if(!Warning){
+   g.SetClip(new Rectangle(18,73,416,9),CombineMode.Intersect);
+   float center=-56+phase*564;
+   var band=new RectangleF(center-70,74,140,8);
+   using var scan=new LinearGradientBrush(band,Color.Transparent,accent,0f);
+   scan.InterpolationColors=new ColorBlend{
+    Colors=[Color.FromArgb(0,accent),accent,Color.FromArgb(0,accent)],Positions=[0,.5f,1]};
+   g.FillRectangle(scan,band.X,77,140,3);
+   using var halo=new Pen(Color.FromArgb(42,accent),6);
+   g.DrawLine(halo,center-25,79,center+25,79);
   }
  }
 }
@@ -102,7 +162,7 @@ internal sealed class Toast : IDisposable {
  public bool Visible=>offscreen?rendered:Card.Visible;
  internal bool Busy=>Card.Busy;
  public Toast(bool offscreen=false,int? dpi=null){
-  this.offscreen=offscreen;
+  this.offscreen=Card.Offscreen=offscreen;
   Card.PreviewDpi=dpi;
   Label Line(int y,int size,Color color)=>new(){
    Bounds=new(58,y,350,25),ForeColor=color,UseMnemonic=false,
@@ -117,14 +177,16 @@ internal sealed class Toast : IDisposable {
   Card.Controls.AddRange([title,detail,close]);
   Card.metrics.Capture(Card,true);
   ApplyDpiMetrics(dpi??Card.DeviceDpi);
+  Card.VisibleChanged+=(_,_)=>{if(!Card.Visible)timer.Stop();};
   timer.Tick+=(_,_)=>Dismiss();
  }
  internal void ApplyDpiMetrics(int dpi)=>Card.ApplyDpiMetrics(dpi);
  public void Show(string text,string line,bool busy=false,bool warning=false){
+  bool changed=title.Text!=text||detail.Text!=line;
   if(title.Text!=text)title.Text=text;
   if(detail.Text!=line)detail.Text=line;
-  if(Card.Busy!=busy||Card.Warning!=warning){
-   Card.Busy=busy;Card.Warning=warning;Card.Invalidate(Card.Indicator);
+  if(changed||Card.Busy!=busy||Card.Warning!=warning){
+   Card.Busy=busy;Card.Warning=warning;Card.Restart();
   }
   if(offscreen){rendered=true;return;}
   if(!Card.Visible)Card.Present();
@@ -136,7 +198,6 @@ internal sealed class Toast : IDisposable {
   if(Card.Visible)Card.Hide();
  }
  public void Dispose(){
-  timer.Dispose();
-  Card.Dispose();
+  timer.Stop();Card.Dispose();timer.Dispose();
  }
 }

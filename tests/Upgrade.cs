@@ -1,0 +1,190 @@
+using static Safe;
+using System.Diagnostics;
+using System.Reflection;
+using System.IO.Compression;
+
+partial class Tests {
+ static void Refuse(Action action,string reason){
+  try{action();}catch(InvalidDataException ex) when(ex.Message.Contains(reason,StringComparison.OrdinalIgnoreCase)){return;}
+  throw new Exception("Expected refusal: "+reason);
+ }
+ static void AuditTests(string tmp,Layout main,Store store,string[] ids,Func<string,byte[]> original){
+  var pads=ids.Select((id,i)=>new KeeperPads.Device{product=Guid.Parse(id),instance=Guid.NewGuid(),name="Controller "+(i+1)}).Reverse().ToArray();
+  foreach(var key in new[]{"LIVE","PTU"}){
+   string folder=Path.Combine(tmp,"bootstrap-"+key);
+   var l=new Layout(Path.Combine(folder,"keeper"),Path.Combine(folder,"StarCitizen"),Path.Combine(folder,"graphics"));
+   var local=new Store(l);
+   Refuse(()=>Devices.Get(l,true,[],()=>[]),"Connect controllers");
+   Refuse(()=>Devices.Get(l,true,pads,()=>[]),"initialize");
+   Refuse(()=>Devices.Get(l,true,[pads[0],pads[0]],()=>[]),"duplicate");
+   Refuse(()=>Program.ValidateChannels(new Snapshot(),new Devices("",ids,[])),"initialize");
+   Check(!File.Exists(l.Trust),"premature trust");
+   Write(l.Profile(key),original(key));
+   Text(Path.Combine(l.Root(key),@"USER\Client\0\game.cfg"),"fixture");
+   Directory.CreateDirectory(Path.GetDirectoryName(l.Profile(key=="LIVE"?"PTU":"LIVE")));
+   Refuse(()=>Devices.Get(l,true,pads[..2],()=>[]),"matching");
+   Refuse(()=>Devices.Get(l,true,pads,()=>{DeviceGeneration.Changed();return [];}),"changed during initialization");
+   Check(!File.Exists(l.Trust),"device swap during bootstrap");
+   var devices=Devices.Get(l,true,pads,()=>[]);
+   var inventory=Path.Combine(l.Home,"controllers.json");
+   Check(File.Exists(l.Trust)&&File.Exists(inventory)&&devices.Last.SequenceEqual(ids)&&devices.Products.SequenceEqual(ids),"bootstrap order");
+   Program.ValidateChannels(local.Read(),devices);
+   Check(devices.Rows[0].WindowsSlot==3&&devices.Rows[0].LastGameSlot==1,"Windows/game slots");
+   File.Delete(inventory);
+   Devices.Get(l,false,pads,()=>[]);
+   Check(File.Exists(inventory),"missing inventory");
+   File.Delete(l.Trust);
+   var different=pads.ToArray();different[0].instance=Guid.NewGuid();
+   Refuse(()=>Devices.Get(l,true,different,()=>[]),"inventory");
+   Devices.Get(l,false,pads,()=>[]);
+   Check(File.Exists(l.Trust),"missing trust");
+   Write(l.Profile(key),Bindings.Map(original(key),ids.Reverse().ToArray()));
+   using var repair=new Repair(l,key,devices);
+   Check(repair.Commit(new Marker(DateTime.UtcNow,DateTime.UtcNow,ids),()=>{},new Marks()),"single channel repair");
+   Check(Digest(l.Profile(key))==Hash(original(key)),"single channel exact restore");
+  }
+  var roaming=Directory.CreateDirectory(Path.Combine(tmp,"rsilauncher")).FullName;
+  var disk=Path.Combine(tmp,"disk");
+  var vendor=Path.Combine(disk,"Roberts Space Industries");
+  var automatic=Path.Combine(vendor,"StarCitizen");
+  Directory.CreateDirectory(Path.Combine(automatic,"LIVE"));
+  var custom=Path.Combine(tmp,"My Games","StarCitizen");
+  Directory.CreateDirectory(Path.Combine(custom,"PTU"));
+  string Detect()=>Discovery.FindLibrary(main.Home,roaming,tmp,[],[disk]);
+  Check(Detect()==automatic,"fixed drive");
+  Text(main.LibraryFile,Path.GetDirectoryName(custom));
+  Check(Detect()==custom,"parent library override");File.Delete(main.LibraryFile);
+  foreach(var file in new[]{"config.json","settings.json",@"logs\log.log"}){
+   var path=Path.Combine(roaming,file);
+   Text(path,file.EndsWith(".log")?"Library path = "+custom+@"\PTU\Bin64":System.Text.Json.JsonSerializer.Serialize(new{libraryFolder=Path.GetDirectoryName(custom)}));
+   Check(Detect()==custom,"launcher library "+file);
+   Text(main.LibraryFile,automatic);Check(Detect()==automatic,"override priority");File.Delete(main.LibraryFile);
+   File.Delete(path);
+  }
+  var launcher=Path.Combine(vendor,"RSI Launcher","RSI Launcher.exe");
+  Text(launcher,"placeholder - never execute");
+  Check(Discovery.FindLibrary(main.Home,roaming,tmp,[Path.GetDirectoryName(launcher)],[])==automatic,"registry library");
+  Check(Discovery.FindLauncher(automatic,tmp,[],[])==launcher&&Discovery.FindLauncher(custom,tmp,[Path.GetDirectoryName(launcher)],[])==launcher&&
+   Discovery.FindLauncher(custom,tmp,[],[disk])==launcher,"launcher paths");
+  Check(Discovery.FindLauncher(custom,tmp,[],[])==null,"manual launcher fallback");
+  foreach(var path in new[]{main.Home,main.Backups,Path.Combine(main.Home,"elsewhere"),Path.Combine(main.Backups,@"nested\..\folder")})
+   Refuse(()=>Discovery.CloudFolder(main,path),"outside");
+  Check(Discovery.CloudFolder(main,main.Home+"-sync")==main.Home+"-sync","cloud sibling");
+  Check(KeeperDashboard.FolderLabel(@"D:\")==@"D:\"&&KeeperDashboard.FolderLabel(@"D:\folder\\")=="folder","folder labels");
+  Check(KeeperDashboard.FolderLabel(null)==""&&KeeperDashboard.FolderLabel("  ")=="","missing folder labels");
+  Refuse(()=>KeeperApp.Selected(""),"Select a backup snapshot first.");
+  Check(KeeperApp.WatchMessage(" ").StartsWith("Launch watch is unavailable."),"play fallback");
+  var sample=new Store(new Layout(Path.Combine(tmp,"history"),main.Base,main.Graphics));
+  sample.Save(store.Read());
+  Check(sample.HistoryRows().Length==1&&sample.HistoryRows().Length==1&&sample.RowValidations==1,"cached ZIP");
+  File.SetLastWriteTimeUtc(sample.Latest,File.GetLastWriteTimeUtc(sample.Latest).AddSeconds(-4));
+  Check(sample.HistoryRows().Length==1&&sample.RowValidations==2,"timestamp invalidation");
+  Text(sample.Latest,"corrupt");
+  Check(sample.HistoryRows().Length==0&&sample.RowValidations==3,"discard corrupt ZIP");
+  Console.WriteLine("PASS discovery, first-run trust, mismatch refusal, LIVE-only and PTU-only repairs, backup cache, command guards");
+ }
+
+ static void HudTests(Layout layout,string tmp){
+  using var app=new KeeperApp(layout,true);
+  var dash=app.dash;dash.PreviewDpi=96;
+  dash.Navigate(2);dash.Navigate(0);dash.Render();
+  _=dash.Handle;
+  string routed=null;
+  app.TestRoute=id=>routed=id;
+  var controls=Tree(dash).Where(c=>c is Button or CheckBox).ToArray();
+  var tested=new HashSet<Control>();
+  void Click(string id,string expected=null,int? page=null,int index=0){
+   var c=controls.Where(x=>x.Name==id).ElementAt(index);
+   routed=null;
+   c.GetType().GetMethod("OnClick",BindingFlags.NonPublic|BindingFlags.Instance).Invoke(c,[EventArgs.Empty]);
+   Check(routed==expected&&(!page.HasValue||page==dash.Page),"bad click "+id+" -> "+routed);
+   tested.Add(c);
+  }
+  Click("PTU","channel");Check(dash.Channel=="PTU","PTU");
+  Click("LIVE","channel");Check(dash.Channel=="LIVE","LIVE");
+  Click("play","play");Click("load","load");Click("save","save",index:1);
+  Click("tabBackups","history",2);Click("backups","folder",2);
+  Click("file","file0");Click("save","save");Click("browse","browse");Click("folder","folder");
+  Click("tabOverview",page:0);Click("backups","history",2);Click("tabSettings",page:1);
+  dash.Pending=dash.Cloud=true;dash.Folder=@"D:\";dash.Render();
+  Check(Tree(dash).Any(c=>c.Text==@"Cloud sync · D:\"),"root folder display");
+  var libraryPath=(Label)dash.Controls.Find("libraryPath",true).Single();
+  var tips=(ToolTip)typeof(KeeperDashboard).GetField("tips",BindingFlags.NonPublic|BindingFlags.Instance).GetValue(dash);
+  const string root=@"D:\Games\Roberts Space Industries\StarCitizen";
+  foreach(var channel in new[]{"LIVE","PTU"}){
+   dash.ChannelFolder=Path.Combine(root,channel)+Path.DirectorySeparatorChar;dash.Render();
+   Check(libraryPath.AutoEllipsis&&libraryPath.Text==root&&tips.GetToolTip(libraryPath)==root,"library path and tooltip");
+  }
+  Click("chkAuto","auto");Click("chkGuard","guard");Click("chkWindows","windows");
+  foreach(var id in new[]{"cloud","off","recovery","exports","library"})Click(id,id);
+  foreach(var id in new[]{"gear","settings","cloudStatus"}){Click("tabOverview",page:0);Click(id,page:1);}
+  Click("minimize");Check(dash.WindowState==FormWindowState.Minimized,"minimize");
+  Click("close");Check(!dash.Visible&&!dash.IsDisposed,"tray close");
+  Check(tested.SetEquals(controls),"untested control");
+  var commands="open play guard refresh windows auto save load folder restore library recovery exports cloud off quit".Split(' ');
+  Check(commands.Order().SequenceEqual(app.MenuCommands.Select(i=>i.Name).Order()),"tray command coverage");
+  foreach(var item in app.MenuCommands){routed=null;item.PerformClick();Check(item.Name==routed,"tray command "+item.Name);}
+  using(var events=new KeeperEvents(dash,()=>{},()=>{},[],"Keeper-Test-"+Guid.NewGuid().ToString("N"))){}
+  Console.WriteLine($"PASS {tested.Count} dashboard controls, {commands.Length} tray command routes, handoff disposal");
+  var folder=Directory.CreateDirectory(Path.Combine("renders","v330")).FullName;
+  using var toast=new Toast(true,96);
+  Styles(toast.Card,0x08000088);
+  foreach(var state in new[]{"busy","success","warning"}){
+   toast.Show(state=="busy"?"Importing LIVE keybinds…":state=="success"?"PTU keybinds applied":"LIVE keybinds check",
+    state=="busy"?"Verifying controller order and settings":state=="success"?"3 controllers aligned · 62 ms":"Connect controllers",state=="busy",state=="warning");
+   var hashes=new HashSet<string>();
+   foreach(float phase in new[]{0f,.25f,.5f,.75f}){
+    toast.Card.SetAnimationPhase(phase);
+    var png=Path.Combine(folder,$"hud-{state}-{(int)(phase*100)}.png");
+    toast.RenderToPng(png);hashes.Add(Digest(png));VerifyPaint(toast.Card,96);
+    Check(!toast.Card.Animating&&toast.Card.AnimationPhase==phase,"offscreen animation");
+   }
+   Check(state=="warning"?hashes.Count==1:hashes.Count==4,"animation frames "+state);
+  }
+  toast.Dismiss();Check(!toast.Card.Animating,"dismiss");
+  using var probe=new Toast();
+  probe.Card.Opacity=0;
+  probe.Show("Importing PTU keybinds…","Verifying controller order and settings",true);
+  Check(probe.Card.Visible&&probe.Card.Animating,"visible animation did not start");
+  probe.Card.Hide();Check(!probe.Card.Animating,"hidden timer");
+  probe.Show("LIVE settings backed up","1 file saved");probe.Dismiss();Check(!probe.Card.Animating,"dismissed timer");
+  probe.Show("LIVE keybinds verified","3 controllers ready · order matched");probe.Dispose();
+  Check(!probe.Card.Animating,"disposed timer");
+  Console.WriteLine("PASS 12 HUD frames, direct paint, no activation flags, animation visibility, hide/dismiss/dispose");
+ }
+
+ static void SetupTest(string tmp){
+  string sandbox=Path.Combine(tmp,"install sandbox");
+  string exe=Path.GetFullPath(Path.Combine(AppContext.BaseDirectory,"../../../../../artifacts/setup/SCSettingsKeeper-Setup.exe"));
+  void Execute(bool remove,string error=null,bool missing=false){
+   var psi=new ProcessStartInfo(exe){UseShellExecute=false,WorkingDirectory=tmp,RedirectStandardError=true};
+   psi.Environment["DOTNET_BUNDLE_EXTRACT_BASE_DIR"]=Path.Combine(tmp,"bundles");
+   foreach(string arg in new[]{"--no-shortcuts","--no-registry","--quiet","--install-dir"})psi.ArgumentList.Add(arg);
+   if(!missing)psi.ArgumentList.Add(sandbox);
+   if(remove)psi.ArgumentList.Add("--uninstall");
+   using var proc=Process.Start(psi);
+   Check(proc.WaitForExit(90000),"sandbox installer timeout");
+   var diagnostic=proc.StandardError.ReadToEnd();
+   Check(error==null?proc.ExitCode==0:proc.ExitCode==1&&diagnostic.Contains(error),"sandbox installer "+remove+" "+diagnostic);
+  }
+  Execute(false,"Missing directory for --install-dir",true);
+  using var portable=ZipFile.OpenRead(Path.Combine(Path.GetDirectoryName(exe),"..","SCSettingsKeeper-3.3.0-portable.zip"));
+  Check(portable.Entries.Count==4,"portable payload");
+  var conflict=Path.Combine(sandbox,portable.Entries.Last().FullName);
+  Text(conflict,"existing content");
+  Execute(false,"Existing or damaged file");
+  Check(File.ReadAllText(conflict)=="existing content"&&portable.Entries.SkipLast(1).All(e=>!File.Exists(Path.Combine(sandbox,e.FullName))),"install rollback");
+  File.Delete(conflict);
+  Console.WriteLine("PASS missing --install-dir diagnostic, failed install rollback and pre-existing file preservation");
+  Execute(false);
+  foreach(var entry in portable.Entries){
+   using var stream=entry.Open();
+   Check(Digest(Path.Combine(sandbox,entry.FullName))==Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(stream)),"installed file "+entry.Name);
+  }
+  Check(!File.Exists(Path.Combine(sandbox,"Uninstall.exe")),"unexpected registration");
+  var keep=Path.Combine(sandbox,"unrelated.txt");Text(keep,"keep");
+  Execute(true);
+  Check(File.Exists(keep)&&portable.Entries.All(e=>!File.Exists(Path.Combine(sandbox,e.FullName))),"uninstall isolation");
+  Console.WriteLine("PASS silent sandbox install, ZIP hash comparison, uninstall and unrelated file preservation");
+ }
+}

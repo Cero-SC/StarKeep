@@ -1,5 +1,5 @@
 using static Safe;
-class Tests{
+partial class Tests{
  [System.Runtime.InteropServices.DllImport("user32.dll",EntryPoint="GetWindowLongW")]
  static extern int GetWindowLong(IntPtr hwnd,int index);
  [System.Runtime.InteropServices.DllImport("user32.dll",EntryPoint="SendMessageW")]
@@ -20,13 +20,13 @@ class Tests{
   FixtureRoot=tmp;
   Console.WriteLine("Disposable fixtures only: File.Replace with ignoreMetadataErrors (restricted token)");
  }
- var l=new Layout(tmp,tmp,Path.Combine(tmp,"gfx"));
+ var l=new Layout(Path.Combine(tmp,"keeper"),tmp,Path.Combine(tmp,"gfx"));
  var store=new Store(l);
  var keys=new[]{"LIVE","PTU"};
- foreach(var k in keys)File.Copy(Path.Combine(AppContext.BaseDirectory,"../../../../../",k+"-original.xml"),Path.Combine(tmp,k+"-original.xml"));
+ foreach(var k in keys)File.Copy(Path.Combine(AppContext.BaseDirectory,"fixtures",k+"-sample.xml"),Path.Combine(tmp,k+"-original.xml"));
  byte[] Orig(string key)=>File.ReadAllBytes(Path.Combine(tmp,key+"-original.xml"));
  var ids=Bindings.Order(Orig("LIVE"));
- string[] names=["Right VPC Stick WarBRD","Left VPC Stick WarBRD","ROTOR Rudder Pedals"];
+ string[] names=["Right flight stick","Left flight stick","Rudder pedals"];
  var d=new Devices("fixture",ids,ids.Select((id,i)=>new DeviceRow(names[i],id,"instance"+i,"usb","Hub 1, port 2","",i+1,i+1)).ToArray());
  Text(l.Trust,"synthetic trust");
  var wrong=new[]{d.Last[0],d.Last[2],d.Last[1]};
@@ -36,6 +36,7 @@ class Tests{
  void Reject(Action act){try{act();}catch(Exception e){blockedCount++;Console.WriteLine("Blocked "+e.Message);return;}throw new Exception("Should have stopped");}
  Marker Now()=>new(DateTime.UtcNow,DateTime.UtcNow,d.Last.ToArray());
  foreach(var k in keys){Directory.CreateDirectory(Path.GetDirectoryName(l.Profile(k)));Write(l.Profile(k),Orig(k));Text(Path.Combine(l.Root(k),@"USER\Client\0\game.cfg"),"test");}
+ AuditTests(tmp,l,store,ids,Orig);
  var original=store.Read();Check(store.Save(original)&&!store.Save(original),"dedup");string zip=store.Latest;
  Reject(()=>store.Copy(Path.Combine(tmp,"missing"),()=>{}));
  using(var r=new Repair(l,"LIVE",d))Check(!r.Commit(Now(),()=>{},new()),"unchanged");
@@ -240,11 +241,13 @@ class Tests{
  dash.Pending=false;State(true,false,"Launcher Open");
  PlacementRegression();
  CrossDpi(dash,store,tmp);
+ HudTests(l,tmp);
+ SetupTest(tmp);
  CheckBrand(dash);
  var target=Environment.GetEnvironmentVariable("KEEPER_RENDER_DIR");
  var exports=new List<string>();
  string Output(string name,int dpi){
-  var path=Path.Combine(tmp,$"keeper-v323-{name}.png");
+  var path=Path.Combine(tmp,$"keeper-v330-{name}.png");
   if(dpi==96){if(!exports.Contains(path))exports.Add(path);return path;}
   return path+"."+dpi+".png";
  }
@@ -347,8 +350,8 @@ class Tests{
   var dir=Path.Combine(AppContext.BaseDirectory,"Interface");
   var assembly=typeof(KeeperDashboard).Assembly;
   var version=System.Diagnostics.FileVersionInfo.GetVersionInfo(assembly.Location);
-  Check(assembly.GetName().Version==new Version(3,2,3,0)&&version.FileVersion=="3.2.3.0"&&
-   version.ProductVersion=="3.2.3"&&KeeperDashboard.Release=="3.2.3","release metadata");
+  Check(assembly.GetName().Version==new Version(3,3,0,0)&&version.FileVersion=="3.3.0.0"&&
+   version.ProductVersion=="3.3.0"&&KeeperDashboard.Release=="3.3.0","release metadata");
   var brand=(PictureBox)view.Controls.Find("brand",true).Single();
   using var png=new Bitmap(Path.Combine(dir,"logo.png"));
   Check(png.Width>=256&&brand.Image is Bitmap loaded&&loaded.Size==png.Size&&view.Icon!=null,"brand PNG");
@@ -371,8 +374,8 @@ class Tests{
   }
   ValidateLogo(png,png.Width);
   ValidateLogo((Bitmap)brand.Image,png.Width);
-  var output=Path.GetFullPath(Path.Combine("renders","v323"));
-  using var title=new Bitmap(Path.Combine(output,"keeper-v323-96dpi.png"));
+  var output=Path.GetFullPath(Path.Combine("renders","v330"));
+  using var title=new Bitmap(Path.Combine(output,"keeper-v330-96dpi.png"));
   using var sheet=new Bitmap(1180,830);
   using var g=Graphics.FromImage(sheet);
   using var heading=new Font("Segoe UI Semibold",24,GraphicsUnit.Pixel);
@@ -384,7 +387,7 @@ class Tests{
   g.TextRenderingHint=System.Drawing.Text.TextRenderingHint.AntiAliasGridFit;
   g.Clear(Color.FromArgb(17,38,59));
   g.DrawString("SC Settings Keeper   /   Starship Delta",heading,Brushes.White,28,20);
-  g.DrawString("v3.2.3     ·     ICO at 100%",label,muted,952,29);
+  g.DrawString("v3.3.0     ·     ICO at 100%",label,muted,952,29);
   g.FillRectangle(light,0,78,1180,316);
   g.FillRectangle(dark,0,394,1180,316);
   int[] sizes=[16,24,32,48,64,128,256];
@@ -412,7 +415,7 @@ class Tests{
   g.DrawString("Keeper title bar   /   96 DPI",label,muted,28,734);
   g.DrawImage(title,new Rectangle(0,772,1180,58),new Rectangle(0,0,1180,58),GraphicsUnit.Pixel);
   sheet.Save(Path.Combine(output,"starship-delta-preview.png"),System.Drawing.Imaging.ImageFormat.Png);
-  Console.WriteLine("PASS v3.2.3 metadata, seven PNG-compressed ICO frames, transparent corners, opaque ring and delta, brand PNG and fallback");
+  Console.WriteLine("PASS v3.3.0 metadata, seven PNG-compressed ICO frames, transparent corners, opaque ring and delta, brand PNG and fallback");
  }
  static void PlacementRegression(){
   var primary=new Rectangle(0,0,2560,1400);
@@ -534,7 +537,7 @@ class Tests{
   Console.WriteLine($"PASS {buttons.Length} HUD buttons at {dpi} DPI, direct OnPaint, 0 magenta pixels");
  }
  static void CrossDpi(KeeperDashboard view,Store store,string tmp){
-  string output=Directory.CreateDirectory(Path.GetFullPath(Path.Combine("renders","v323"))).FullName;
+  string output=Directory.CreateDirectory(Path.GetFullPath(Path.Combine("renders","v330"))).FullName;
   using var save=new SaveProfileDialog("LIVE",store.Active,null,96);
   using var load=new LoadProfileDialog(store.Profiles(),"LIVE",96);
   using var toast=new Toast(true,96);
@@ -562,7 +565,7 @@ class Tests{
    foreach(int page in new[]{2,1,0}){
     view.Navigate(page);
     view.ChannelFolder=@"C:\Program Files\Roberts Space Industries\StarCitizen\LIVE";
-    var file=page==0?Path.Combine(output,$"keeper-v323-{dpi}dpi{suffix}.png"):Path.Combine(tmp,"tab.png");
+    var file=page==0?Path.Combine(output,$"keeper-v330-{dpi}dpi{suffix}.png"):Path.Combine(tmp,"tab.png");
     view.RenderToPng(file);
     Verify(view,1180,700);
     if(page!=0)continue;

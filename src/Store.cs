@@ -8,8 +8,10 @@ using System.Xml;
 internal sealed record Layout(string Home,string Base,string Graphics) {
  public static Layout Installed() {
   var app=Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
-  return new(Path.Combine(app,"SC Settings Keeper"),Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles),"Roberts Space Industries","StarCitizen"),Path.Combine(app,"Star Citizen"));
+  string home=Path.Combine(app,"SC Settings Keeper");
+  return new(home,Discovery.AutoLibrary(home),Path.Combine(app,"Star Citizen"));
  }
+ public string LibraryFile=>Path.Combine(Home,"library-folder.txt");
  public string Backups=>Path.Combine(Home,"Backups");
  public string Journal=>Path.Combine(Home,"pending-repair.json");
  public string Trust=>Path.Combine(Home,"verified-input-order.txt");
@@ -95,6 +97,29 @@ internal sealed partial class Store {
  public Store(Layout paths){l=paths;Directory.CreateDirectory(l.Backups);Index();}
  static readonly string[] defaults={"game.cfg","Profiles/default/actionmaps.xml","Profiles/default/attributes.xml","Profiles/default/profile.xml","Profiles/savedfavorites.xml"};
  public FileInfo[] History()=>new DirectoryInfo(l.Backups).GetFiles("SC-*.zip").Where(f=>Regex.IsMatch(f.Name,@"^SC-(Profiles|LIVE|Named)-\d")).OrderByDescending(x=>x.LastWriteTimeUtc).ToArray();
+ readonly Dictionary<(string Path,long Size,long Ticks),string> rows=new();
+ internal int RowValidations {get;private set;}
+ public string[] HistoryRows(){
+  var retained=new HashSet<(string,long,long)>();
+  var result=new List<string>();
+  foreach(var f in History()){
+   var key=(f.FullName,f.Length,f.LastWriteTimeUtc.Ticks);
+   retained.Add(key);
+   if(!rows.TryGetValue(key,out var row)){
+    try{
+     RowValidations++;
+     Open(f.FullName);
+     row=$"{f.FullName}|{f.LastWriteTime:MMM d, yyyy    h:mm:ss tt}|{DescribeBackup(f)}|{f.Length/1024.0:N1} KB";
+     rows[key]=row;
+    }catch(Exception e) when(e is InvalidDataException or JsonException or XmlException){rows[key]=null;continue;}
+     catch(Exception){continue;}
+   }
+   if(row!=null)result.Add(row);
+   if(result.Count==20)break;
+  }
+  foreach(var key in rows.Keys.Where(k=>!retained.Contains(k)).ToArray())rows.Remove(key);
+  return result.ToArray();
+ }
  public static string ProfileName(string input){
   var invalid=Path.GetInvalidFileNameChars();
   var clean=new string((input??"").Where(c=>!invalid.Contains(c)&&!char.IsControl(c)&&
@@ -181,6 +206,7 @@ internal sealed partial class Store {
  }
  public bool Copy(string folder,Action syncing){
   if(string.IsNullOrWhiteSpace(folder)||Latest==null)return false;
+  folder=Discovery.CloudFolder(l,folder);
   Safe.Check(Directory.Exists(folder),"Cloud folder unavailable");
   Safe.Check(known!=null && Safe.Digest(Latest)==latestHash,"Unverified local ZIP");
   var dest=Path.Combine(folder,Path.GetFileName(Latest));

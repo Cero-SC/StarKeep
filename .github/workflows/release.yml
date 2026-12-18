@@ -1,0 +1,73 @@
+name: Keeper Windows release
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: windows-latest
+    outputs:
+      version: ${{ steps.package.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+      - name: Build Keeper
+        run: dotnet build src/Keeper.csproj -c Release --no-incremental
+      - name: Build installer
+        run: dotnet build installer/Setup.csproj -c Release --no-incremental
+      - name: Test the application and its single-file installer
+        run: dotnet run --project tests/KeeperTests.csproj -c Release
+      - name: Package verified binaries
+        id: package
+        shell: pwsh
+        run: |
+          $version = ([xml](Get-Content src/Keeper.csproj -Raw)).Project.PropertyGroup.Version
+          if ($version -notmatch '^\d+\.\d+\.\d+$') { throw 'Invalid project version' }
+          if ($env:GITHUB_REF_TYPE -eq 'tag' -and $env:GITHUB_REF_NAME -ne "v$version") { throw 'Tag and project version differ' }
+          "version=$version" >> $env:GITHUB_OUTPUT
+          New-Item -ItemType Directory dist
+          Copy-Item "artifacts/SCSettingsKeeper-$version-portable.zip" dist
+          Copy-Item artifacts/setup/SCSettingsKeeper-Setup.exe "dist/SCSettingsKeeper-$version-Setup.exe"
+          Get-ChildItem dist -File | Sort-Object Name | ForEach-Object {
+            "$((Get-FileHash $_.FullName -Algorithm SHA256).Hash.ToLowerInvariant())  $($_.Name)"
+          } | Set-Content dist/SHA256SUMS.txt -Encoding ascii
+      - uses: actions/upload-artifact@v4
+        with:
+          name: keeper-windows
+          path: dist/*
+          if-no-files-found: error
+  release:
+    needs: build
+    runs-on: windows-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: keeper-windows
+          path: dist
+      - name: Attach ZIP, installer and checksums
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.build.outputs.version }}
+        run: |
+          $tag = "v$env:VERSION"
+          $files = (Get-ChildItem dist -File).FullName
+          if ($env:GITHUB_REF_TYPE -eq 'tag') {
+            gh release view $tag --repo $env:GITHUB_REPOSITORY *> $null
+            if ($LASTEXITCODE -eq 0) {
+              gh release upload $tag @files --clobber --repo $env:GITHUB_REPOSITORY
+            } else {
+              gh release create $tag @files --verify-tag --generate-notes --repo $env:GITHUB_REPOSITORY
+            }
+          } else {
+            gh release create $tag @files --draft --target $env:GITHUB_SHA --title "Keeper $tag" --repo $env:GITHUB_REPOSITORY
+          }
+          if ($LASTEXITCODE -ne 0) { throw 'GitHub Release failed' }

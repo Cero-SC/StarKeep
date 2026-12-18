@@ -24,33 +24,65 @@ internal sealed class Devices(string stamp,string[] last,DeviceRow[] rows){
   char[] b=new char[size];Check(CM_Get_Device_ID_ListW("USB",b,size,presentUsb)==0,"USB inventory changed");
   return new string(b).Split('\0',StringSplitOptions.RemoveEmptyEntries);
  }
- public static Devices Get(Layout l,bool update=false){
-  var pads=KeeperPads.Devices();string stamp=string.Join(",",pads.Select(p=>$"{p.product}/{p.instance}"));
-  var trust=File.ReadAllText(l.Trust).Trim().Split('|');
+ static string[] InitialSlots(Layout l,string[] products){
+  foreach(var channel in new[]{"LIVE","PTU"}){
+   var path=l.Profile(channel);
+   if(!File.Exists(path))continue;
+   try{
+    var order=Bindings.Order(Read(path));
+    if(order.Order().SequenceEqual(products.Order()))return order;
+   }catch(Exception ex) when(ex is XmlException or InvalidDataException or FormatException or IOException){ }
+  }
+  throw new InvalidDataException("Connect controllers or launch Star Citizen once to initialize a matching LIVE or PTU profile.");
+ }
+ public static Devices Get(Layout l,bool update=false)=>Get(l,update,KeeperPads.Devices(),Usb);
+ internal static Devices Get(Layout l,bool update,KeeperPads.Device[] pads,Func<string[]> readUsb){
+  var generation=DeviceGeneration.Current;
+  Check(pads.Length>0,"Connect controllers or launch Star Citizen once to initialize.");
+  Check(pads.All(x=>x.product!=Guid.Empty&&x.instance!=Guid.Empty)&&pads.Select(p=>p.product).Distinct().Count()==pads.Length
+   &&pads.Select(p=>p.instance).Distinct().Count()==pads.Length,"Duplicate or unknown controller identity. Connect a unique controller set.");
+  string stamp=string.Join(",",pads.Select(p=>$"{p.product}/{p.instance}"));
+  string f=Path.Combine(l.Home,"controllers.json");
+  Plain(f);Plain(l.Trust);
+  bool missingTrust=!File.Exists(l.Trust),missingInventory=!File.Exists(f);
+  var prior=missingInventory?null:JsonSerializer.Deserialize<Inventory>(File.ReadAllText(f));
+  if(!missingInventory)Check(prior?.Version==2&&prior.Devices?.Length==pads.Length&&
+   prior.Devices.Select(x=>x.Product+"/"+x.Instance).Order().SequenceEqual(stamp.Split(',').Order()),"Controller inventory does not match connected hardware.");
+  string[] initial=null;
+  if(missingTrust||missingInventory){
+   Check(!File.Exists(l.Journal),"Resolve pending recovery before initializing controllers.");
+   initial=InitialSlots(l,pads.Select(x=>x.product.ToString()).ToArray());
+  }
+  var trust=missingTrust?new[]{stamp,string.Join(",",initial.Select((id,i)=>$"{i+1}={id}"))}:File.ReadAllText(l.Trust).Trim().Split('|');
   Check(trust.Length==2 && pads.Length>0 && pads.Select(x=>x.product).Distinct().Count()==pads.Length &&
    stamp.Split(',').Order().SequenceEqual(trust[0].Split(',').Order()),"Missing, duplicate or changed controller. Reconnect the trusted set.");
   var last=trust[1].Split(',').Select((s,i)=>{Check(s.StartsWith((i+1)+"="),"Invalid game slots");return Guid.Parse(s.Split('=')[1]).ToString();}).ToArray();
   Check(last.Order().SequenceEqual(pads.Select(x=>x.product.ToString()).Order()),"Untrusted order");
-  string f=Path.Combine(l.Home,"controllers.json");
-  var prior=JsonSerializer.Deserialize<Inventory>(File.ReadAllText(f));
-  Check(prior?.Version==2 && prior.Devices?.Length==pads.Length,"Controller inventory unavailable");
-  var usb=Usb();var rows=new List<DeviceRow>();
+  var usb=readUsb();var rows=new List<DeviceRow>();
   foreach(var p in pads){
    string product=p.product.ToString(), key="VID_"+product.Substring(4,4)+"&PID_"+product[..4];
-   var old=prior.Devices.Single(x=>x.Product==product);
+   var old=prior?.Devices.Single(x=>x.Product==product);
    string prefix=@"USB\"+key+@"\";
    var matches=usb.Where(x=>x.StartsWith(prefix,StringComparison.OrdinalIgnoreCase)).ToArray();
    Check(matches.Length<=1,"USB identity ambiguous");
    var id=matches.FirstOrDefault();string suffix=id?.Split('\\').Last();
    string serial=suffix?.Contains('&')==false?suffix:null;
-   Check(string.IsNullOrEmpty(old.Serial)||string.Equals(old.Serial,serial,StringComparison.OrdinalIgnoreCase),"USB serial missing or changed");
+   Check(string.IsNullOrEmpty(old?.Serial)||string.Equals(old.Serial,serial,StringComparison.OrdinalIgnoreCase),"USB serial missing or changed");
    string loc=id==null?"":Registry.GetValue(@"HKEY_LOCAL_MACHINE\SYSTEM\CurrentControlSet\Enum\"+id,"LocationInformation","") as string??"";
    var hit=Regex.Match(loc,@"Port_#(\d+)\.Hub_#(\d+)");
    if(hit.Success)loc=$"Hub {int.Parse(hit.Groups[2].Value)}, port {int.Parse(hit.Groups[1].Value)}";
    rows.Add(new(p.name.Trim(),product,p.instance.ToString(),key,loc,serial,rows.Count+1,Array.IndexOf(last,product)+1));
   }
   var now=new Inventory(2,rows.OrderBy(r=>r.LastGameSlot).ToArray());
-  if(update && !prior.Devices.SequenceEqual(now.Devices))Text(f,JsonSerializer.Serialize(now,new JsonSerializerOptions{WriteIndented=true}));
+  void Stable(){Check(generation==DeviceGeneration.Current,"Controllers changed during initialization. Reconnect and try again.");}
+  Stable();
+  if(missingInventory||update&&!prior.Devices.SequenceEqual(now.Devices)){
+   var bytes=JsonSerializer.SerializeToUtf8Bytes(now,new JsonSerializerOptions{WriteIndented=true});
+   Write(f,bytes,()=>{Stable();Check(!missingInventory||!File.Exists(f),"Controller inventory changed");});
+  }
+  if(missingTrust)Write(l.Trust,Encoding.UTF8.GetBytes(string.Join('|',trust)),()=>{
+   Stable();Check(!File.Exists(l.Trust),"Trust changed during initialization");
+  });
   return new(stamp,last,now.Devices);
  }
 }
@@ -202,6 +234,7 @@ internal sealed class ControllerSnapshot : IDisposable {
  public string TrustHash {get;}
  public ControllerSnapshot(Layout l,Func<string> hardware=null,Func<Devices> inventory=null){
   layout=l;this.hardware=hardware??KeeperPads.Hardware;this.inventory=inventory??(()=>Devices.Get(l));
+  if(inventory==null&&!File.Exists(l.Trust))Devices.Get(l);
   Plain(l.Trust);
   lease=File.OpenRead(l.Trust);
   try{

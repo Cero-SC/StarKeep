@@ -7,10 +7,10 @@
     <SelfContained>false</SelfContained>
     <PublishReadyToRun>true</PublishReadyToRun>
     <AssemblyName>SCSettingsKeeper</AssemblyName>
-    <Version>3.2.3</Version>
-    <FileVersion>3.2.3.0</FileVersion>
-    <AssemblyVersion>3.2.3.0</AssemblyVersion>
-    <InformationalVersion>3.2.3</InformationalVersion>
+    <Version>3.3.0</Version>
+    <FileVersion>3.3.0.0</FileVersion>
+    <AssemblyVersion>3.3.0.0</AssemblyVersion>
+    <InformationalVersion>3.3.0</InformationalVersion>
     <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
     <ApplicationIcon>../Interface/Keeper.ico</ApplicationIcon>
     <ImplicitUsings>enable</ImplicitUsings>
@@ -19,7 +19,7 @@
   </PropertyGroup>
   <ItemGroup>
     <Compile Include="../Interface/KeeperUI.cs" />
-    <Content Include="../Interface/orbit.jpg;../Interface/Keeper.ico;../Interface/logo.png" Link="Interface/%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+    <Content Include="../Interface/orbit.jpg;../Interface/Keeper.ico;../Interface/logo.png" Link="Interface/%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" ExcludeFromSingleFile="true" />
     <InternalsVisibleTo Include="KeeperTests" />
   </ItemGroup>
   <ItemGroup>

@@ -46,7 +46,11 @@ public sealed class KeeperEvents : IDisposable {
  public void Dispose(){
   closed=true;
   foreach(var s in sources)if(s!=null)s.Dispose();
-  if(handoff!=null)handoff.Unregister(null);
+  if(handoff!=null){
+   using var drained=new ManualResetEvent(false);
+   if(!handoff.Unregister(drained))return;
+   drained.WaitOne();
+  }
   if(open!=null)open.Dispose();
  }
  [DllImport("kernel32.dll")] static extern IntPtr OpenProcess(uint access,bool inherit,int pid);

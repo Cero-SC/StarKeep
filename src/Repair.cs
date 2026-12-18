@@ -44,6 +44,7 @@ internal sealed class Session : IDisposable {
  [DllImport("kernel32.dll")] static extern uint WaitForSingleObject(SafeProcessHandle handle,uint timeout);
  [DllImport("kernel32.dll")] static extern bool GetProcessTimes(SafeProcessHandle handle,out long created,out long exited,out long kernel,out long user);
  readonly SafeProcessHandle handle;
+ public int ControllerCount,RepairMilliseconds;
  public string LastRepairSummary {get;set;}
  Session(Layout paths,Process p,string ch,string exe){
   l=paths;Pid=p.Id;Started=p.StartTime.ToUniversalTime();Channel=ch;Exe=exe;
@@ -95,7 +96,8 @@ internal sealed class Repair : IDisposable {
   try{
    foreach(var key in new[]{channel,channel=="LIVE"?"PTU":"LIVE"}){
     var path=l.Profile(key);
-    if(!File.Exists(path) && key!=channel && !Directory.Exists(Path.GetDirectoryName(path)))continue;
+    if(!File.Exists(path) && key!=channel)continue;
+    Check(File.Exists(path),"Launch Star Citizen once to initialize "+key+" bindings.");
     var bytes=Read(path);string before=Hash(bytes);
     Check(Bindings.Order(bytes).Order().SequenceEqual(pads.Products.Order()),"Controller set differs from profile");
     var prediction=Bindings.Map(bytes,pads.Last.ToArray());
@@ -148,7 +150,7 @@ internal sealed class Repair : IDisposable {
   if(File.Exists(l.Pause))return "Automatic repair paused";
   token.ThrowIfCancellationRequested();game.Guard();
   using var snapshot=new ControllerSnapshot(l);
-  var pads=snapshot.Pads;var path=Path.Combine(l.Root(game.Channel),"Game.log");
+  var pads=snapshot.Pads;game.ControllerCount=pads.Rows.Length;var path=Path.Combine(l.Root(game.Channel),"Game.log");
   using var repair=new Repair(l,game.Channel,pads);
   snapshot.Verify(preparing:true);
   var reader=new IncrementalLogReader(path,game.Started);
@@ -179,6 +181,7 @@ internal sealed class Repair : IDisposable {
    var tx=repair.tx;
    if(changed){
     result="Updated file during startup; in-game result unconfirmed";
+    game.RepairMilliseconds=(int)Math.Max(0,Math.Round((tx.LastVerify-marker.Engine).TotalMilliseconds));
     game.LastRepairSummary=$"{tx.FirstChannel} verified · {(tx.FirstVerify-marker.Engine).TotalMilliseconds:F0} ms";
     string detail=FormattableString.Invariant($"{observed:O}  {result} (temp {(tx.Ready-marker.Pad).TotalMilliseconds:F1} ms, replace {(tx.LastVerify-marker.Pad).TotalMilliseconds:F1} ms from last joystick) first {tx.FirstChannel} {tx.FirstReplace:O}, first verified {tx.FirstVerify:O}, verified {tx.LastVerify:O}, pid {game.Pid}, transaction {tx.Id}");
     File.AppendAllText(Path.Combine(l.Home,"startup-checks.txt"),detail+Environment.NewLine);

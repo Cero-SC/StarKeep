@@ -22,3 +22,7 @@ LIVE-*.xml
 PTU-*.xml
 actionmaps.xml
 tests/*/
+artifacts/
+dist/
+LIVE-original.xml
+PTU-original.xml

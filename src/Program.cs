@@ -6,6 +6,12 @@ using static Safe;
 
 internal static class Program {
  public const string Signal=@"Local\SCSettingsKeeper-Open-v2";
+ internal static void ValidateChannels(Snapshot state,Devices pads){
+  var channels=new[]{"LIVE","PTU"}.Where(state.Ready).ToArray();
+  Check(channels.Length>0,"Launch Star Citizen once to initialize LIVE or PTU settings.");
+  foreach(var channel in channels)
+   Check(Bindings.Order(state.Files[channel+"/USER/Client/0/Profiles/default/actionmaps.xml"]).Order().SequenceEqual(pads.Products.Order()),"Wrong controller set for "+channel);
+ }
  [STAThread] static int Main(string[] args){
   Application.SetHighDpiMode(HighDpiMode.PerMonitorV2);
   ApplicationConfiguration.Initialize();
@@ -14,10 +20,9 @@ internal static class Program {
    try{
     var d=Devices.Get(layout);var s=new Store(layout);
     var state=s.Read();
-    Check(state.Ready("LIVE")&&state.Ready("PTU"),"Incomplete profiles");
-    foreach(string key in new[]{"LIVE","PTU"})Check(Bindings.Order(Read(layout.Profile(key))).Order().SequenceEqual(d.Products.Order()),"Wrong controller set");
+    ValidateChannels(state,d);
     var summary=$"Controllers {d.Rows.Length}, profiles {state.Files.Count}, current backup matches {s.Latest!=null && s.Open(s.Latest).Signature==state.Signature}";
-    layout.Log("Read-only check: "+summary);return 0;
+    layout.Log("Settings check: "+summary);return 0;
    }catch(Exception e){layout.Log("Check failed: "+e.ToString());return 1;}
   }
   using var mutex=new Mutex(false,@"Local\SCSettingsKeeper-v1");
@@ -34,8 +39,8 @@ internal static class Program {
  }
 }
 internal sealed class KeeperApp:ApplicationContext {
- readonly Layout l;
- readonly Store store;
+ Layout l;
+ Store store;
  internal readonly KeeperDashboard dash=new();
  readonly Toast toast;
  readonly bool testing;
@@ -97,18 +102,20 @@ internal sealed class KeeperApp:ApplicationContext {
   devices.Tick+=(_,_)=>{devices.Stop();Inventory();};
   retry.Tick+=(_,_)=>{retry.Stop();if(events?.Fault==true)Watch();Probe(false);};
   fallback.Tick+=(_,_)=>Probe(false);
+  if(!File.Exists(l.Profile("LIVE"))&&File.Exists(l.Profile("PTU")))dash.Channel="PTU";
   dash.AutoFix=!File.Exists(l.Pause);dash.WindowsWatch=File.Exists(l.Signal);
   cloud=File.Exists(l.Cloud)?File.ReadAllText(l.Cloud).Trim():"";dash.CloudText=cloud==""?"Off":"Copy pending";
   Add("Open Dashboard","open");Add("Play via RSI Launcher","play");Add("Watch launches and controllers","guard");
   Add("Start session now","refresh");Add("Extra process check (2 seconds)","windows");Add("Correct controller order on launch","auto");
   Add("Save profile…","save");Add("Load profile…","load");Add("Open local backups","folder");Add("Restore a snapshot…","restore");
+  Add("Choose library folder…","library");
   Add("Recover interrupted repair","recovery");Add("Past exports","exports");Add("Choose cloud folder…","cloud");Add("Turn off cloud copy","off");Add("Exit Keeper","quit");
   menu.Opening+=(_,_)=>{Poll();foreach(ToolStripMenuItem item in menu.Items){
    if(item.Name=="play")item.Text=dash.Running?"Running":"Play via RSI Launcher";
    item.Checked=item.Name switch{"guard"=>dash.Armed,"auto"=>dash.AutoFix,"windows"=>dash.WindowsWatch,_=>false};
-   item.Enabled=item.Name switch{"play"=>!dash.Running&&!dash.Pending,"guard" or "auto" or "load" or "restore" or "recovery"=>!dash.InGame&&!monitoring,"off"=>cloud.Length!=0,_=>true};
+   item.Enabled=item.Name switch{"play"=>!dash.Running&&!dash.Pending,"guard" or "auto" or "library" or "load" or "restore" or "recovery"=>!dash.InGame&&!monitoring,"off"=>cloud.Length!=0,_=>true};
   }};
-  tray.Icon=trayIcon;tray.Text="SC Settings Keeper "+KeeperDashboard.Release;tray.ContextMenuStrip=menu;tray.DoubleClick+=(_,_)=>Open();
+  tray.Icon=trayIcon;tray.Text="SC Settings Keeper "+KeeperDashboard.Release;tray.ContextMenuStrip=menu;tray.DoubleClick+=(_,_)=>Command("open");
   if(!testing){
    presence.Tick+=(_,_)=>{
     var apps=RunningApps.Read();
@@ -137,9 +144,7 @@ internal sealed class KeeperApp:ApplicationContext {
   try{dash.ActiveProfile=store.Active(dash.Channel);}catch(Exception){dash.ActiveProfile="State unavailable";}
   dash.Cloud=cloud.Length!=0;dash.Folder=cloud;dash.CopyProblem=dash.CloudText.StartsWith("Copy pending");
   dash.Saved=store.Latest!=null&&File.Exists(store.Latest)?File.GetLastWriteTime(store.Latest).ToString("MMM d, yyyy  h:mm:ss tt"):"No snapshot yet";
-  if(dash.Page==2)dash.SetFiles(store.History().Where(f=>{
-   try{store.Open(f.FullName);return true;}catch(Exception){return false;}
-  }).Take(20).Select(f=>$"{f.FullName}|{f.LastWriteTime:MMM d, yyyy    h:mm:ss tt}|{Store.DescribeBackup(f)}|{f.Length/1024.0:N1} KB").ToArray());
+  if(dash.Page==2)dash.SetFiles(store.HistoryRows());
   dash.Render();
  }
  void Inventory(){
@@ -186,12 +191,17 @@ internal sealed class KeeperApp:ApplicationContext {
   }catch(Exception e){dash.Issue="Launch check failed";dash.Info=dash.Status=e.Message;if(fromLog)retry.Start();Refresh();}
   finally{probing=false;}
  }
- void Copy(){
+ void Copy(string channel=null){
   if(cloud.Length==0){dash.CloudText="Off";return;}
+  bool copying=false;
   try{
-   store.Copy(cloud,()=>toast.Show("Syncing","Copying the verified ZIP to your folder",true));
+   store.Copy(cloud,()=>{
+    copying=true;
+    toast.Show(channel==null?"Syncing":$"Syncing {channel} settings…","Copying the verified ZIP to your folder",true);
+   });
    dash.CloudText=store.Latest==null?"Waiting for first save":"Copied to folder";
   }catch{dash.CloudText="Copy pending · local ZIP safe";}
+  finally{if(copying)toast.Dismiss();}
  }
  internal static Snapshot SaveSample(Store store,Snapshot state,bool exiting,out bool saved){
   saved=store.Save(state);
@@ -226,7 +236,7 @@ internal sealed class KeeperApp:ApplicationContext {
  }
  async Task Monitor(Session game){
   monitoring=true;
-  Snapshot offer=null;
+  Snapshot offer=null;string exitZip=null;
   int changed=0;
   dash.InGame=true;dash.GameChannel=game.Channel;
   if(dash.Channel!=game.Channel){
@@ -235,7 +245,8 @@ internal sealed class KeeperApp:ApplicationContext {
   dash.Waiting=false;dash.Issue="";repairing=true;Watch();
   var ct=shutdown.Token;
   try{
-   dash.Status="Checking profile";toast.Show("Checking profile","Checking bindings and settings",true);dash.Render();
+   string channel=game.Channel;
+   dash.Status="Checking profile";toast.Show($"Importing {channel} keybinds…","Verifying controller order and settings",true);dash.Render();
    string result;
    try{
     result=await Task.Run(()=>Repair.Run(l,game,ct),ct);
@@ -244,25 +255,33 @@ internal sealed class KeeperApp:ApplicationContext {
    repairing=false;
    if(game.LastRepairSummary!=null)dash.RecordRepair(game.Channel,game.LastRepairSummary);
    bool fixedSlots=result.StartsWith("Updated file"),matched=result=="Already matched";
-   if(!matched&&!fixedSlots){dash.Issue="Check controllers";dash.Info=result;}
+   if(fixedSlots)toast.Show($"{channel} keybinds applied",$"{game.ControllerCount} controllers aligned · {game.RepairMilliseconds} ms");
+   else if(matched)toast.Show($"{channel} keybinds verified",$"{game.ControllerCount} controllers ready · order matched");
+   else{
+    dash.Issue="Check controllers";dash.Info=result;
+    toast.Show($"{channel} keybinds check",result,false,true);
+   }
    var stable=new Stability();bool started=false,exiting=false;long endBy=0;
    while(!ct.IsCancellationRequested){
     bool live=Session.Any();
     if(live&&(!game.Current()||exiting))throw new IOException("Session changed. Previous exit save unconfirmed.");
     if(!live&&!exiting){
      exiting=true;stable.Reset();endBy=Environment.TickCount64+45000;
-     toast.Show("Checking changes","Game closed. Waiting for settings to settle.",true);
+     toast.Show($"Backing up {channel} settings…","Game closed · waiting for files to settle",true);
     }
     try{
      if(File.Exists(l.Journal))throw new IOException("Repair recovery required");
      var state=store.Read();
      if(stable.Accept(state,game.Channel,exiting?3:2)){
       if(exiting && Session.Any())throw new IOException("New game session");
-      offer=SaveSample(store,state,exiting,out bool saved);Copy();dash.Status=saved?"Profile saved":"Profile up to date";
+      offer=SaveSample(store,state,exiting,out bool saved);Copy(channel);dash.Status=saved?"Profile saved":"Profile up to date";
       if(exiting){
        l.Log("Exit "+game.Pid+" "+dash.Status+" "+Path.GetFileName(store.Latest));
-       changed=store.LastChangeCount;
-       if(!saved)toast.Show(dash.Status,cloud.Length==0?"Verified local backup is current":dash.CloudText);
+       changed=store.LastChangeCount;exitZip=store.Latest;
+       if(saved){
+        var note=cloud.Length==0?"":dash.CloudText.StartsWith("Copy pending")?" · Copy pending":" · Copied to folder";
+        toast.Show($"{channel} settings backed up",$"{changed} file{(changed==1?"":"s")} saved{note}");
+       }else toast.Show($"{channel} settings up to date",cloud.Length==0?"Verified local backup is current":dash.CloudText);
        break;
       }
       if(!started){
@@ -271,19 +290,18 @@ internal sealed class KeeperApp:ApplicationContext {
         var current=Devices.Get(l);
         Check(Bindings.Order(Read(l.Profile(game.Channel))).SequenceEqual(current.Last),"Unconfirmed controller order");
         dash.PadText=current.Label;dash.Summary=current.Rows.Length+" trusted devices connected";
-        toast.Show(fixedSlots?"Binding file updated":"Profile ready",fixedSlots?"Check controls in this session":"Bindings, settings and devices checked");
-       }else toast.Show("Check flight controls",result,false,true);
+       }
       }
      }else dash.Status="Checking settings";
     }catch(Exception e){
      stable.Reset();dash.Status="Waiting for readable settings";dash.Info=e.Message;
-     if(!exiting){dash.Issue="Check profile";toast.Show("Check profile",e.Message,false,true);}
+     if(!exiting){dash.Issue="Check profile";toast.Show($"{channel} settings check",e.Message,false,true);}
     }
     if(exiting && Environment.TickCount64>endBy)throw new IOException("Exit backup unconfirmed. Check Backups.");
     Refresh();await Task.Delay(3000,ct);
    }
   }catch(OperationCanceledException){}catch(Exception e){
-   if(!closing){l.Log(e.Message);toast.Show("Session check",e.Message,false,true);}
+   if(!closing){l.Log(e.Message);toast.Show($"{game.Channel} session check",e.Message,false,true);}
   }finally{
    game.Dispose();repairing=false;monitoring=false;
    if(!closing){
@@ -291,7 +309,13 @@ internal sealed class KeeperApp:ApplicationContext {
     if(Session.Any())retry.Start();
    }
   }
-  if(offer!=null&&!closing)OfferProfile(offer,game.Channel,changed);
+  if(offer!=null&&!closing){
+   try{
+    await Task.Delay(2200,ct);
+    if(!closing&&!monitoring&&!Session.Any()&&exitZip!=null&&store.Latest==exitZip)
+     OfferProfile(offer,game.Channel,changed);
+   }catch(OperationCanceledException){}catch(Exception ex){l.Log("Exit prompt skipped: "+ex.Message);}
+  }
  }
  bool Ask(string text)=>MessageBox.Show(dash,text,"SC Settings Keeper",MessageBoxButtons.YesNo,MessageBoxIcon.Question,MessageBoxDefaultButton.Button2)==DialogResult.Yes;
  void Restore(string file){
@@ -299,7 +323,28 @@ internal sealed class KeeperApp:ApplicationContext {
   if(!Ask($"Restore {Path.GetFileName(file)}? A backup of your current settings will be saved first."))return;
   store.Restore(file,Session.Idle);Copy();Inventory();toast.Show("Snapshot restored","Previous settings backed up");
  }
+ internal static string Selected(string path){
+  Check(!string.IsNullOrEmpty(path),"Select a backup snapshot first.");
+  return path;
+ }
+ internal static string WatchMessage(string info)=>string.IsNullOrWhiteSpace(info)?"Launch watch is unavailable. Refresh or check controllers.":info;
+ void ChangeLibrary(string path){
+  Session.Idle();
+  Check(!monitoring&&!repairing&&!File.Exists(l.Journal),"Close the game and resolve recovery first.");
+  var library=Discovery.Library(path);
+  Check(library!=null,"Select a StarCitizen library with a LIVE or PTU folder.");
+  var next=l with{Base=library};
+  var newStore=new Store(next);
+  Text(l.LibraryFile,library);
+  l=next;store=newStore;
+  dash.Channel=File.Exists(l.Profile("PTU"))&&!File.Exists(l.Profile("LIVE"))||!Directory.Exists(l.Root("LIVE"))?"PTU":"LIVE";
+  signals?.Dispose();signals=null;Watch();Inventory();
+  toast.Show("Library updated",library);
+ }
+ internal Action<string> TestRoute;
+ internal ToolStripMenuItem[] MenuCommands=>menu.Items.Cast<ToolStripMenuItem>().ToArray();
  void Command(string id){
+  if(testing&&TestRoute!=null){TestRoute(id);return;}
   try{
    switch(id){
     case "history":case "channel":break;
@@ -311,8 +356,8 @@ internal sealed class KeeperApp:ApplicationContext {
      Check(!monitoring,"Waiting for settings to settle.");
      Check(!KeeperTransaction.Competing()&&!File.Exists(l.Journal),"Close SCLC and resolve pending repairs first.");
      Arm(true);Poll();if(dash.Running||monitoring)break;
-     Check(!events.Fault && (ready||!dash.AutoFix),dash.Info);
-     var exe=Path.Combine(Path.GetDirectoryName(l.Base),@"RSI Launcher\RSI Launcher.exe");
+     Check(events!=null&&!events.Fault && (ready||!dash.AutoFix),WatchMessage(dash.Info));
+     var exe=Discovery.LauncherPath(l);
      Check(File.Exists(exe),"Open the official RSI Launcher manually.");
      Process.Start(new ProcessStartInfo(exe){UseShellExecute=true,WorkingDirectory=Path.GetDirectoryName(exe)})?.Dispose();
      dash.LauncherOpen=true;dash.Waiting=true;dash.Status="Waiting for Star Citizen";break;
@@ -332,12 +377,16 @@ internal sealed class KeeperApp:ApplicationContext {
     case "windows":
      if(dash.WindowsWatch)File.Delete(l.Signal);else Text(l.Signal,"enabled");
      dash.WindowsWatch=File.Exists(l.Signal);Watch();break;
+    case "library":
+     using(var dlg=new FolderBrowserDialog{Description="Select the game library or StarCitizen folder",ShowNewFolderButton=false}){
+      if(dlg.ShowDialog(dash)==DialogResult.OK)ChangeLibrary(dlg.SelectedPath);
+     }break;
     case "cloud":
      using(var dlg=new FolderBrowserDialog{Description="Choose a private sync folder for copies of your local backups"}){
       if(dlg.ShowDialog(dash)!=DialogResult.OK)break;
-      Check(!dlg.SelectedPath.Equals(l.Backups,StringComparison.OrdinalIgnoreCase),"Select a different folder.");
+      var destination=Discovery.CloudFolder(l,dlg.SelectedPath);
       if(Ask("Copy backup ZIP files to this folder? Your provider handles upload.")){
-       Text(l.Cloud,dlg.SelectedPath);cloud=dlg.SelectedPath;Copy();
+       Text(l.Cloud,destination);cloud=destination;Copy();
       }
      }break;
     case "off":File.Delete(l.Cloud);cloud="";Copy();break;
@@ -350,7 +399,7 @@ internal sealed class KeeperApp:ApplicationContext {
     case "quit":
      Check(!repairing,"Please wait for the startup check to finish.");
      if(!monitoring||Ask("Exit Keeper now? The exit backup will be skipped.")){CancelShutdown();ExitThread();}break;
-    default:if(id.StartsWith("file"))Restore(dash.SelectedBackup);break;
+    default:if(id.StartsWith("file"))Restore(Selected(dash.SelectedBackup));break;
    }
   }catch(Exception e){toast.Show("Keeper needs attention",e.Message,false,true);l.Log("Command "+id+": "+e.Message);}
   if(!closing)Refresh();

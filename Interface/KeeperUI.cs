@@ -210,7 +210,7 @@ public sealed class KeeperDashboard : Form {
   internal HudLabel(){SetStyle(Painting,true);}
   protected override void OnPaint(PaintEventArgs e){
    PaintLabelSurface(e);
-   if(Name!="Channel folder"){base.OnPaint(e);return;}
+   if(Name is not ("Channel folder" or "libraryPath")){base.OnPaint(e);return;}
    TextRenderer.DrawText(e.Graphics,Text,Font,ClientRectangle,ForeColor,TextFormatFlags.SingleLine|TextFormatFlags.NoPrefix|TextFormatFlags.VerticalCenter|TextFormatFlags.Right|TextFormatFlags.PathEllipsis);
   }
   protected override void OnPaintBackground(PaintEventArgs e){}
@@ -519,11 +519,18 @@ public sealed class KeeperDashboard : Form {
   });
   return overview;
  }
+ internal static string FolderLabel(string path){
+  if(string.IsNullOrWhiteSpace(path))return "";
+  var trim=path.TrimEnd(Path.DirectorySeparatorChar,Path.AltDirectorySeparatorChar);
+  if(Path.GetPathRoot(path)?.Length==path.Length)return path;
+  var name=Path.GetFileName(trim);
+  return name.Length==0?Path.GetPathRoot(path)??path:name;
+ }
  Grid Settings(){
-  var panel=Table([1],[-40,1,1,1,1,-40],true);
+  var panel=Table([1],[-40,1,1,1,1,-48,-40],true);
   panel.Put(Caption("Settings",20));
   void Toggle(int row,string text,string id,Func<bool> value){
-   var c=new CheckBox{Text=text,Checked=value(),AutoCheck=false,Enabled=!InGame||id=="windows",Font=Face(15),
+   var c=new CheckBox{Name=id switch{"auto"=>"chkAuto","guard"=>"chkGuard",_=>"chkWindows"},Text=text,Checked=value(),AutoCheck=false,Enabled=!InGame||id=="windows",Font=Face(15),
     Dock=DockStyle.Fill,BackColor=Ink(0x081524),UseMnemonic=false};
    bindings.Add(()=>{if(c.Checked!=value())c.Checked=value();Enable(c,!InGame||id=="windows");});
    c.Click+=(_,_)=>Command?.Invoke(id);panel.Put(c,0,row);
@@ -531,8 +538,8 @@ public sealed class KeeperDashboard : Form {
   Toggle(1,"Automatic controller repair on launch","auto",()=>AutoFix);
   Toggle(2,"Watch launches & controllers","guard",()=>Armed);
   Toggle(3,"Extra process check (2s)","windows",()=>WindowsWatch);
-  var path=Caption(Cloud?"Cloud sync · "+Path.GetFileName(Folder):"Cloud sync · Off",14,Muted);
-  bindings.Add(()=>{SetText(path,Cloud?"Cloud sync · "+Path.GetFileName(Folder):"Cloud sync · Off");Hint(path,Folder);});panel.Put(path,0,4);
+  var path=Caption(Cloud?"Cloud sync · "+FolderLabel(Folder):"Cloud sync · Off",14,Muted);
+  bindings.Add(()=>{SetText(path,Cloud?"Cloud sync · "+FolderLabel(Folder):"Cloud sync · Off");Hint(path,Folder);});panel.Put(path,0,4);
   var actions=Table([1,1,1,1],[1]);
   actions.Put(ActionButton("Cloud Folder","cloud"));
   var off=ActionButton("Disable Sync","off",Cloud);actions.Put(off,1);
@@ -542,12 +549,25 @@ public sealed class KeeperDashboard : Form {
   bindings.Add(()=>{
    Enable(off,Cloud);Enable(recovery,Pending&&!InGame);
   });
-  panel.Put(actions,0,5);return panel;
+  var library=ActionButton("Library Folder","library");
+  var location=Table([-136,1],[1]);
+  var libraryPath=Caption("",13,Muted,ContentAlignment.MiddleRight);
+  libraryPath.Name="libraryPath";
+  libraryPath.Margin=new Padding(S(4),0,S(4),S(8));
+  library.Margin=new Padding(S(4),0,S(4),S(8));
+  location.Put(library);location.Put(libraryPath,1);
+  bindings.Add(()=>{
+   Enable(library,!InGame&&!Pending);
+   var root=string.IsNullOrWhiteSpace(ChannelFolder)?"":Path.GetDirectoryName(Path.TrimEndingDirectorySeparator(ChannelFolder))??ChannelFolder;
+   SetText(libraryPath,root);Hint(libraryPath,root);
+  });
+  panel.Put(location,0,5);
+  panel.Put(actions,0,6);return panel;
  }
  Grid Backups(){
   var panel=Table([1],[-38,-30,1,-40],true);
   panel.Put(Caption("Verified backups",20));
-  var list=new ListBox{Dock=DockStyle.Fill,IntegralHeight=false,BackColor=Ink(0x102035),ForeColor=Ink(White),
+  var list=new ListBox{Name="historyList",Dock=DockStyle.Fill,IntegralHeight=false,BackColor=Ink(0x102035),ForeColor=Ink(White),
    Font=Face(13),BorderStyle=BorderStyle.None,Margin=new Padding(4,6,4,14)};
   var labels=Table([-216,1,-96],[1]);
   labels.Margin=new Padding(S(14),0,S(14),0);
