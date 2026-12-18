@@ -1,0 +1,24 @@
+bin/
+obj/
+sdk/
+packages/
+.dotnet/
+publish/
+renders/
+.vs/
+*.user
+*.suo
+*.log
+*.zip
+*.csv
+*.tsv
+*.pdb
+*.dll
+*.exe
+
+# Local Star Citizen captures and test fixtures (personal data, never commit)
+*-original.xml
+LIVE-*.xml
+PTU-*.xml
+actionmaps.xml
+tests/*/

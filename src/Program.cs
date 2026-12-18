@@ -1,0 +1,364 @@
+using System.Diagnostics;
+using System.Text.Json;
+using Microsoft.Win32;
+using Timer=System.Windows.Forms.Timer;
+using static Safe;
+
+internal static class Program {
+ public const string Signal=@"Local\SCSettingsKeeper-Open-v2";
+ [STAThread] static int Main(string[] args){
+  Application.SetHighDpiMode(HighDpiMode.PerMonitorV2);
+  ApplicationConfiguration.Initialize();
+  var layout=Layout.Installed();
+  if(args.Contains("--check")){
+   try{
+    var d=Devices.Get(layout);var s=new Store(layout);
+    var state=s.Read();
+    Check(state.Ready("LIVE")&&state.Ready("PTU"),"Incomplete profiles");
+    foreach(string key in new[]{"LIVE","PTU"})Check(Bindings.Order(Read(layout.Profile(key))).Order().SequenceEqual(d.Products.Order()),"Wrong controller set");
+    var summary=$"Controllers {d.Rows.Length}, profiles {state.Files.Count}, current backup matches {s.Latest!=null && s.Open(s.Latest).Signature==state.Signature}";
+    layout.Log("Read-only check: "+summary);return 0;
+   }catch(Exception e){layout.Log("Check failed: "+e.ToString());return 1;}
+  }
+  using var mutex=new Mutex(false,@"Local\SCSettingsKeeper-v1");
+  bool owned;try{owned=mutex.WaitOne(0);}catch(AbandonedMutexException){owned=true;}
+  if(!owned){
+   if(EventWaitHandle.TryOpenExisting(Signal,out var ev)){using(ev)ev.Set();}return 0;
+  }
+  try{
+   using var app=new KeeperApp(layout);
+   Application.ThreadException+=(_,e)=>layout.Log("UI error "+e.Exception.Message);
+   Application.Run(app);return 0;
+  }catch(Exception e){layout.Log("App failed: "+e);return 1;}
+  finally{mutex.ReleaseMutex();}
+ }
+}
+internal sealed class KeeperApp:ApplicationContext {
+ readonly Layout l;
+ readonly Store store;
+ internal readonly KeeperDashboard dash=new();
+ readonly Toast toast;
+ readonly bool testing;
+ readonly Timer presence=new(){Interval=1000};
+ bool monitoring;
+ int disposed,cancelled;
+ internal void SetPresence(RunningApps apps){
+  if(dash.LauncherOpen==apps.Launcher&&dash.InGame==apps.Game)return;
+  dash.LauncherOpen=apps.Launcher;dash.InGame=apps.Game;
+  if(!apps.Game)dash.GameChannel="";
+  if(dash.Running)dash.Waiting=false;
+  dash.Render();
+ }
+ void Poll(){
+  if(!testing&&!closing)SetPresence(RunningApps.Read());
+ }
+ internal void CancelShutdown(){
+  closing=true;
+  if(Interlocked.Exchange(ref cancelled,1)==0)
+   try{shutdown.Cancel();}catch(ObjectDisposedException){}
+ }
+ readonly ContextMenuStrip menu=new(){Renderer=new KeeperMenuRenderer()};
+ readonly NotifyIcon tray=new();
+ readonly Icon appIcon,trayIcon;
+ readonly Timer devices=new(){Interval=700},retry=new(){Interval=400},fallback=new(){Interval=2000};
+ readonly CancellationTokenSource shutdown=new();
+ KeeperEvents events;
+ LaunchSignals signals;
+ long lastWake;
+ void Wake(string reason){
+  if(reason=="RSI log"){
+   long now=Environment.TickCount64;
+   if(now-Interlocked.Read(ref lastWake)<150)return;
+   Interlocked.Exchange(ref lastWake,now);
+  }
+  Post(()=>{
+   if(reason!="RSI log"&&(monitoring||!dash.Armed))Poll();
+   if(!dash.Armed)return;
+   if(reason!="RSI log")l.Log("Signal "+reason);
+   if(signals?.Failed==true&&!dash.InGame)fallback.Start();
+   if(!monitoring)Probe(false);
+  });
+ }
+ volatile bool closing;
+ bool ready,probing,repairing,first=true;
+ string cloud="";
+ long lastProbe;
+ internal KeeperApp(Layout paths,bool testing=false){
+  this.testing=testing;toast=new(testing);
+  l=paths;store=new(l);string ui=Path.Combine(AppContext.BaseDirectory,"Interface");
+  string iconPath=Path.Combine(ui,"Keeper.ico");
+  appIcon=new Icon(iconPath,SystemInformation.IconSize);
+  trayIcon=new Icon(iconPath,SystemInformation.SmallIconSize);
+  dash.Icon=toast.Card.Icon=appIcon;
+  dash.Space=Image.FromFile(Path.Combine(ui,"orbit.jpg"));
+  dash.FormClosing+=(_,e)=>{if(e.CloseReason==CloseReason.UserClosing && !closing){e.Cancel=true;dash.Hide();}};
+  dash.Command+=Command;
+  dash.InventoryChanged+=(_,_)=>{if(dash.Armed&&!dash.InGame){devices.Stop();devices.Start();}};
+  devices.Tick+=(_,_)=>{devices.Stop();Inventory();};
+  retry.Tick+=(_,_)=>{retry.Stop();if(events?.Fault==true)Watch();Probe(false);};
+  fallback.Tick+=(_,_)=>Probe(false);
+  dash.AutoFix=!File.Exists(l.Pause);dash.WindowsWatch=File.Exists(l.Signal);
+  cloud=File.Exists(l.Cloud)?File.ReadAllText(l.Cloud).Trim():"";dash.CloudText=cloud==""?"Off":"Copy pending";
+  Add("Open Dashboard","open");Add("Play via RSI Launcher","play");Add("Watch launches and controllers","guard");
+  Add("Start session now","refresh");Add("Extra process check (2 seconds)","windows");Add("Correct controller order on launch","auto");
+  Add("Save profile…","save");Add("Load profile…","load");Add("Open local backups","folder");Add("Restore a snapshot…","restore");
+  Add("Recover interrupted repair","recovery");Add("Past exports","exports");Add("Choose cloud folder…","cloud");Add("Turn off cloud copy","off");Add("Exit Keeper","quit");
+  menu.Opening+=(_,_)=>{Poll();foreach(ToolStripMenuItem item in menu.Items){
+   if(item.Name=="play")item.Text=dash.Running?"Running":"Play via RSI Launcher";
+   item.Checked=item.Name switch{"guard"=>dash.Armed,"auto"=>dash.AutoFix,"windows"=>dash.WindowsWatch,_=>false};
+   item.Enabled=item.Name switch{"play"=>!dash.Running&&!dash.Pending,"guard" or "auto" or "load" or "restore" or "recovery"=>!dash.InGame&&!monitoring,"off"=>cloud.Length!=0,_=>true};
+  }};
+  tray.Icon=trayIcon;tray.Text="SC Settings Keeper "+KeeperDashboard.Release;tray.ContextMenuStrip=menu;tray.DoubleClick+=(_,_)=>Open();
+  if(!testing){
+   presence.Tick+=(_,_)=>{
+    var apps=RunningApps.Read();
+    if(apps.Game&&!monitoring&&dash.Armed)Probe(false);
+    else SetPresence(apps);
+   };
+   presence.Start();
+   tray.Visible=true;
+   SystemEvents.PowerModeChanged+=Power;
+   Open();l.Log("v"+KeeperDashboard.Release+" started PID="+Environment.ProcessId);
+  }
+ }
+ void Add(string text,string command){var item=new ToolStripMenuItem(text){Name=command};item.Click+=(_,_)=>Command(command);menu.Items.Add(item);}
+ void Post(Action a){try{if(!closing && dash.IsHandleCreated)dash.BeginInvoke((Action)(()=>{if(!closing)a();}));}catch(InvalidOperationException){}}
+ void Power(object sender,PowerModeChangedEventArgs e){if(e.Mode==PowerModes.Resume)Post(()=>{signals?.Dispose();signals=null;Watch();Inventory();Probe(false);});}
+ void Open(){
+  if(first){first=false;Arm(true);}else if(!monitoring&&!dash.InGame){store.Index();Inventory();}
+  if(!dash.Visible)dash.PositionOnActiveMonitor();
+  else if(dash.WindowState==FormWindowState.Minimized)dash.WindowState=FormWindowState.Normal;
+  Refresh();dash.Show();dash.Activate();
+ }
+ void Refresh(){
+  Poll();
+  dash.Pending=File.Exists(l.Journal);
+  dash.ChannelFolder=l.Root(dash.Channel);
+  try{dash.ActiveProfile=store.Active(dash.Channel);}catch(Exception){dash.ActiveProfile="State unavailable";}
+  dash.Cloud=cloud.Length!=0;dash.Folder=cloud;dash.CopyProblem=dash.CloudText.StartsWith("Copy pending");
+  dash.Saved=store.Latest!=null&&File.Exists(store.Latest)?File.GetLastWriteTime(store.Latest).ToString("MMM d, yyyy  h:mm:ss tt"):"No snapshot yet";
+  if(dash.Page==2)dash.SetFiles(store.History().Where(f=>{
+   try{store.Open(f.FullName);return true;}catch(Exception){return false;}
+  }).Take(20).Select(f=>$"{f.FullName}|{f.LastWriteTime:MMM d, yyyy    h:mm:ss tt}|{Store.DescribeBackup(f)}|{f.Length/1024.0:N1} KB").ToArray());
+  dash.Render();
+ }
+ void Inventory(){
+  if(!dash.Armed||dash.InGame||monitoring)return;
+  ready=false;
+  try{
+   var pads=Devices.Get(l,true);
+   dash.PadText=pads.Label;ready=true;dash.Summary=pads.Rows.Length+" trusted devices connected";
+   dash.Issue=KeeperTransaction.Competing()?"Close SCLC before launch":"";
+   dash.Info=dash.Issue!=""?"SCLC is running. Close it before launch.":dash.AutoFix?"Keeper confirms the game order at launch.":"Automatic repair paused. Backups remain enabled.";
+  }catch(Exception e){
+   dash.Issue="Check controllers";dash.Summary="Automatic correction paused";dash.Info=e.Message;dash.PadText="";
+   try{
+    var actual=KeeperPads.Devices();var known=JsonSerializer.Deserialize<Inventory>(File.ReadAllText(Path.Combine(l.Home,"controllers.json")));
+    dash.PadText=string.Join(Environment.NewLine,known.Devices.Select(p=>$"JS{p.LastGameSlot}   {p.Name}   /   "+(actual.Count(d=>d.instance.ToString()==p.Instance && d.product.ToString()==p.Product)==1?"Connected":"Missing")));
+   }catch{}
+  }
+  Refresh();
+ }
+ void Arm(bool on){
+  if(monitoring||(!on&&dash.InGame))return;
+  dash.Armed=on;dash.Waiting=false;dash.Status=on?"Watching for LIVE or PTU":"Checks paused";
+  if(!on){dash.Issue="";dash.PadText="";dash.Summary="Controller checks paused";dash.Info="Refresh to resume watching.";}
+  Watch();if(on){Inventory();Probe(false);}Refresh();
+ }
+ void Watch(){
+  events?.Dispose();fallback.Stop();
+  bool idle=dash.Armed&&!monitoring;
+  if(!dash.Armed){signals?.Dispose();signals=null;}
+  else signals??=new LaunchSignals(Wake,l);
+  var roots=idle && signals?.Failed==true?new[]{"LIVE","PTU"}.Select(l.Root).Where(Directory.Exists).ToArray():[];
+  events=new KeeperEvents(dash,Open,()=>Probe(true),roots,Program.Signal);
+  if(idle && (dash.WindowsWatch||signals?.Failed==true))fallback.Start();
+  if(idle && (events.Fault)){dash.Issue=dash.Status="Launch watch unavailable";retry.Start();}
+ }
+ void Probe(bool fromLog){
+  if(!dash.Armed||monitoring||closing||probing)return;
+  if(fromLog && Environment.TickCount64-lastProbe<200){retry.Start();return;}
+  lastProbe=Environment.TickCount64;probing=true;
+  try{
+   var game=Session.Find(l);
+   if(game!=null){l.Log("Confirmed "+game.Channel+" PID="+game.Pid);retry.Stop();_=Monitor(game);}
+   else {if(fromLog)retry.Start();if(!fromLog)Poll();}
+  }catch(Exception e){dash.Issue="Launch check failed";dash.Info=dash.Status=e.Message;if(fromLog)retry.Start();Refresh();}
+  finally{probing=false;}
+ }
+ void Copy(){
+  if(cloud.Length==0){dash.CloudText="Off";return;}
+  try{
+   store.Copy(cloud,()=>toast.Show("Syncing","Copying the verified ZIP to your folder",true));
+   dash.CloudText=store.Latest==null?"Waiting for first save":"Copied to folder";
+  }catch{dash.CloudText="Copy pending · local ZIP safe";}
+ }
+ internal static Snapshot SaveSample(Store store,Snapshot state,bool exiting,out bool saved){
+  saved=store.Save(state);
+  return exiting&&saved?state:null;
+ }
+ void OfferProfile(Snapshot snapshot,string channel,int changed){
+  toast.Dismiss();
+  try{
+   using var dialog=new SaveProfileDialog(channel,store.Active,snapshot==null?null:changed){Icon=appIcon};
+   if(dialog.ShowDialog(dash.Visible?dash:null)!=DialogResult.OK||closing)return;
+   Check(!repairing&&!File.Exists(l.Journal),"Wait for startup or recovery to finish.");
+   store.SaveNamed(snapshot??store.Read(),dialog.ProfileName,dialog.Channel);
+   if(!monitoring)dash.Channel=dialog.Channel;
+   Copy();Refresh();
+   toast.Show("Profile saved",dialog.ProfileName);
+  }catch(Exception e){
+   l.Log("Named profile: "+e.Message);
+   toast.Show(snapshot==null?"Could not save profile":"Automatic backup safe",e.Message,false,true);
+  }
+ }
+ void LoadProfile(){
+  void Idle(){
+   Session.Idle();
+   Check(!closing&&!monitoring&&!repairing&&!dash.InGame&&!File.Exists(l.Journal),"Resolve recovery and close the game first.");
+  }
+  Idle();
+  using var dialog=new LoadProfileDialog(store.Profiles(),dash.Channel){Icon=appIcon};
+  if(dialog.ShowDialog(dash.Visible?dash:null)!=DialogResult.OK||closing)return;
+  store.LoadNamed(dialog.Selected,Idle);
+  dash.Channel=dialog.Selected.Stamp.Channel;
+  Copy();Inventory();toast.Show("Profile loaded",dialog.Selected.Stamp.Name);
+ }
+ async Task Monitor(Session game){
+  monitoring=true;
+  Snapshot offer=null;
+  int changed=0;
+  dash.InGame=true;dash.GameChannel=game.Channel;
+  if(dash.Channel!=game.Channel){
+   dash.Channel=game.Channel;dash.ChannelFolder=l.Root(game.Channel);dash.ActiveProfile="Checking…";
+  }
+  dash.Waiting=false;dash.Issue="";repairing=true;Watch();
+  var ct=shutdown.Token;
+  try{
+   dash.Status="Checking profile";toast.Show("Checking profile","Checking bindings and settings",true);dash.Render();
+   string result;
+   try{
+    result=await Task.Run(()=>Repair.Run(l,game,ct),ct);
+   }catch(Exception e){result=e.GetBaseException().Message;l.Log("Repair skipped: "+result);}
+   if(closing)return;
+   repairing=false;
+   if(game.LastRepairSummary!=null)dash.RecordRepair(game.Channel,game.LastRepairSummary);
+   bool fixedSlots=result.StartsWith("Updated file"),matched=result=="Already matched";
+   if(!matched&&!fixedSlots){dash.Issue="Check controllers";dash.Info=result;}
+   var stable=new Stability();bool started=false,exiting=false;long endBy=0;
+   while(!ct.IsCancellationRequested){
+    bool live=Session.Any();
+    if(live&&(!game.Current()||exiting))throw new IOException("Session changed. Previous exit save unconfirmed.");
+    if(!live&&!exiting){
+     exiting=true;stable.Reset();endBy=Environment.TickCount64+45000;
+     toast.Show("Checking changes","Game closed. Waiting for settings to settle.",true);
+    }
+    try{
+     if(File.Exists(l.Journal))throw new IOException("Repair recovery required");
+     var state=store.Read();
+     if(stable.Accept(state,game.Channel,exiting?3:2)){
+      if(exiting && Session.Any())throw new IOException("New game session");
+      offer=SaveSample(store,state,exiting,out bool saved);Copy();dash.Status=saved?"Profile saved":"Profile up to date";
+      if(exiting){
+       l.Log("Exit "+game.Pid+" "+dash.Status+" "+Path.GetFileName(store.Latest));
+       changed=store.LastChangeCount;
+       if(!saved)toast.Show(dash.Status,cloud.Length==0?"Verified local backup is current":dash.CloudText);
+       break;
+      }
+      if(!started){
+       started=true;
+       if(fixedSlots||matched){
+        var current=Devices.Get(l);
+        Check(Bindings.Order(Read(l.Profile(game.Channel))).SequenceEqual(current.Last),"Unconfirmed controller order");
+        dash.PadText=current.Label;dash.Summary=current.Rows.Length+" trusted devices connected";
+        toast.Show(fixedSlots?"Binding file updated":"Profile ready",fixedSlots?"Check controls in this session":"Bindings, settings and devices checked");
+       }else toast.Show("Check flight controls",result,false,true);
+      }
+     }else dash.Status="Checking settings";
+    }catch(Exception e){
+     stable.Reset();dash.Status="Waiting for readable settings";dash.Info=e.Message;
+     if(!exiting){dash.Issue="Check profile";toast.Show("Check profile",e.Message,false,true);}
+    }
+    if(exiting && Environment.TickCount64>endBy)throw new IOException("Exit backup unconfirmed. Check Backups.");
+    Refresh();await Task.Delay(3000,ct);
+   }
+  }catch(OperationCanceledException){}catch(Exception e){
+   if(!closing){l.Log(e.Message);toast.Show("Session check",e.Message,false,true);}
+  }finally{
+   game.Dispose();repairing=false;monitoring=false;
+   if(!closing){
+    Poll();dash.Issue="";dash.Status="Watching for LIVE or PTU";Watch();Inventory();Refresh();
+    if(Session.Any())retry.Start();
+   }
+  }
+  if(offer!=null&&!closing)OfferProfile(offer,game.Channel,changed);
+ }
+ bool Ask(string text)=>MessageBox.Show(dash,text,"SC Settings Keeper",MessageBoxButtons.YesNo,MessageBoxIcon.Question,MessageBoxDefaultButton.Button2)==DialogResult.Yes;
+ void Restore(string file){
+  Session.Idle();Check(!monitoring&&!dash.InGame&&!File.Exists(l.Journal),"Resolve recovery and close the game first.");
+  if(!Ask($"Restore {Path.GetFileName(file)}? A backup of your current settings will be saved first."))return;
+  store.Restore(file,Session.Idle);Copy();Inventory();toast.Show("Snapshot restored","Previous settings backed up");
+ }
+ void Command(string id){
+  try{
+   switch(id){
+    case "history":case "channel":break;
+    case "open":Open();break;
+    case "guard":Arm(!dash.Armed);break;
+    case "refresh":if(!dash.InGame)Arm(true);break;
+    case "play":
+     Poll();if(dash.Running)break;
+     Check(!monitoring,"Waiting for settings to settle.");
+     Check(!KeeperTransaction.Competing()&&!File.Exists(l.Journal),"Close SCLC and resolve pending repairs first.");
+     Arm(true);Poll();if(dash.Running||monitoring)break;
+     Check(!events.Fault && (ready||!dash.AutoFix),dash.Info);
+     var exe=Path.Combine(Path.GetDirectoryName(l.Base),@"RSI Launcher\RSI Launcher.exe");
+     Check(File.Exists(exe),"Open the official RSI Launcher manually.");
+     Process.Start(new ProcessStartInfo(exe){UseShellExecute=true,WorkingDirectory=Path.GetDirectoryName(exe)})?.Dispose();
+     dash.LauncherOpen=true;dash.Waiting=true;dash.Status="Waiting for Star Citizen";break;
+    case "save":case "newsave":
+     Check(!repairing&&!File.Exists(l.Journal),"Wait for startup or recovery to finish.");
+     OfferProfile(null,dash.Channel,0);break;
+    case "load":LoadProfile();break;
+    case "browse":case "restore":
+     using(var dlg=new OpenFileDialog{InitialDirectory=l.Backups,Filter="Settings backup|*.zip"})if(dlg.ShowDialog(dash)==DialogResult.OK)Restore(dlg.FileName);break;
+    case "folder":case "directory":case "exports":
+     var folder=id=="exports"?Path.Combine(l.Home,"Adjusted controls"):l.Backups;
+     Directory.CreateDirectory(folder);Process.Start(new ProcessStartInfo(folder){UseShellExecute=true})?.Dispose();break;
+    case "auto":
+     Check(!monitoring&&!dash.InGame,"Wait for this session to finish.");
+     if(dash.AutoFix)Text(l.Pause,"paused");else File.Delete(l.Pause);
+     dash.AutoFix=!File.Exists(l.Pause);Inventory();break;
+    case "windows":
+     if(dash.WindowsWatch)File.Delete(l.Signal);else Text(l.Signal,"enabled");
+     dash.WindowsWatch=File.Exists(l.Signal);Watch();break;
+    case "cloud":
+     using(var dlg=new FolderBrowserDialog{Description="Choose a private sync folder for copies of your local backups"}){
+      if(dlg.ShowDialog(dash)!=DialogResult.OK)break;
+      Check(!dlg.SelectedPath.Equals(l.Backups,StringComparison.OrdinalIgnoreCase),"Select a different folder.");
+      if(Ask("Copy backup ZIP files to this folder? Your provider handles upload.")){
+       Text(l.Cloud,dlg.SelectedPath);cloud=dlg.SelectedPath;Copy();
+      }
+     }break;
+    case "off":File.Delete(l.Cloud);cloud="";Copy();break;
+    case "repair":MessageBox.Show(dash,"Keeper checks the actual controller order during startup. Reconnect missing hardware before launching. Use Recovery for interrupted repairs or Restore for snapshots.","Controller repair");break;
+    case "recovery":
+     Session.Idle();Check(!monitoring&&!dash.InGame && File.Exists(l.Journal),"No interrupted repair is available while idle.");
+     if(Ask("Restore verified originals from the interrupted repair? Newer edits are preserved.")){
+      Recovery.Undo(l,Session.Idle);Inventory();toast.Show("Recovery complete","Original bindings verified");
+     }break;
+    case "quit":
+     Check(!repairing,"Please wait for the startup check to finish.");
+     if(!monitoring||Ask("Exit Keeper now? The exit backup will be skipped.")){CancelShutdown();ExitThread();}break;
+    default:if(id.StartsWith("file"))Restore(dash.SelectedBackup);break;
+   }
+  }catch(Exception e){toast.Show("Keeper needs attention",e.Message,false,true);l.Log("Command "+id+": "+e.Message);}
+  if(!closing)Refresh();
+ }
+ protected override void Dispose(bool disposing){
+  if(Interlocked.Exchange(ref disposed,1)!=0){base.Dispose(disposing);return;}
+  if(disposing){CancelShutdown();presence.Dispose();SystemEvents.PowerModeChanged-=Power;signals?.Dispose();events?.Dispose();
+   tray.Visible=false;tray.Dispose();menu.Dispose();retry.Dispose();devices.Dispose();fallback.Dispose();toast.Dispose();dash.Dispose();trayIcon.Dispose();appIcon.Dispose();shutdown.Dispose();}
+  base.Dispose(disposing);
+ }
+}

@@ -1,0 +1,213 @@
+using System.IO.Compression;
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.Json;
+using System.Text.RegularExpressions;
+using System.Xml;
+
+internal sealed record Layout(string Home,string Base,string Graphics) {
+ public static Layout Installed() {
+  var app=Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+  return new(Path.Combine(app,"SC Settings Keeper"),Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles),"Roberts Space Industries","StarCitizen"),Path.Combine(app,"Star Citizen"));
+ }
+ public string Backups=>Path.Combine(Home,"Backups");
+ public string Journal=>Path.Combine(Home,"pending-repair.json");
+ public string Trust=>Path.Combine(Home,"verified-input-order.txt");
+ public string Pause=>Path.Combine(Home,"pause-auto-rebind");
+ public string Cloud=>Path.Combine(Home,"sync-folder.txt");
+ public string Signal=>Path.Combine(Home,"use-windows-notification");
+ public string Root(string key)=>Path.Combine(Base,key is "LIVE" or "PTU"?key:throw new InvalidDataException("Unknown channel"));
+ public string Profile(string key)=>Path.Combine(Root(key),@"USER\Client\0\Profiles\default\actionmaps.xml");
+ public void Log(string text){
+  try{File.AppendAllText(Path.Combine(Home,"v3-session.log"),DateTime.UtcNow.ToString("O")+" "+text+Environment.NewLine);}catch(IOException){}
+ }
+}
+internal static class Safe {
+ public static void Check(bool ok,string why){if(!ok)throw new InvalidDataException(why);}
+ public static string Hash(byte[] b)=>Convert.ToHexString(SHA256.HashData(b));
+ public static string Digest(string path){Plain(path);using var f=File.OpenRead(path);return Convert.ToHexString(SHA256.HashData(f));}
+ public static void Plain(string file){
+  for(string p=Path.GetFullPath(file);p!=null;p=Path.GetDirectoryName(p)){
+   try{Check(!File.GetAttributes(p).HasFlag(FileAttributes.ReparsePoint),"Linked file or folder");}
+   catch(FileNotFoundException){}catch(DirectoryNotFoundException){}
+  }
+ }
+ public static byte[] Read(string file){
+  Plain(file);using var f=File.OpenRead(file);
+  Check(f.Length>0 && f.Length<=8388608,"Invalid profile size");
+  var b=new byte[(int)f.Length]; f.ReadExactly(b);Check(f.ReadByte()==-1,"File changed");return b;
+ }
+ public static void Validate(string key,byte[] bytes){
+  if(key.EndsWith(".xml",StringComparison.OrdinalIgnoreCase)){
+   using var x=XmlReader.Create(new MemoryStream(bytes),new XmlReaderSettings{DtdProcessing=DtdProcessing.Prohibit,XmlResolver=null});
+   while(x.Read()){}
+  }else if(key.EndsWith(".json")){
+   using var json=JsonDocument.Parse(Encoding.UTF8.GetString(bytes).TrimStart('\uFEFF'));
+  }
+ }
+ // Restricted Windows test tokens may lack WRITE_DAC for the metadata merge.
+ [ThreadStatic] internal static string FixtureRoot;
+ public static void Replace(string source,string destination,string backup){
+  bool InFixture(string path)=>FixtureRoot!=null&&Path.GetFullPath(path).StartsWith(FixtureRoot+Path.DirectorySeparatorChar,StringComparison.OrdinalIgnoreCase);
+  if(InFixture(source)&&InFixture(destination)&&(backup==null||InFixture(backup)))
+   File.Replace(source,destination,backup,ignoreMetadataErrors:true);
+  else File.Replace(source,destination,backup);
+ }
+ public static void Write(string path,byte[] data,Action guard=null){
+  Plain(path);Directory.CreateDirectory(Path.GetDirectoryName(path));
+  var tmp=path+"."+Guid.NewGuid().ToString("N")+".tmp";
+  try{
+   using(var f=new FileStream(tmp,FileMode.CreateNew,FileAccess.Write,FileShare.None)){f.Write(data);f.Flush(true);}
+   Check(Digest(tmp)==Hash(data),"Staged file mismatch");Plain(path);guard?.Invoke();
+   if(File.Exists(path))Replace(tmp,path,null);else File.Move(tmp,path);
+   Check(Digest(path)==Hash(data),"Write verification failed");
+  }finally{File.Delete(tmp);}
+ }
+ public static void Text(string path,string text)=>Write(path,Encoding.UTF8.GetBytes(text));
+}
+internal sealed class Snapshot {
+ public SortedDictionary<string,byte[]> Files=new(StringComparer.OrdinalIgnoreCase);
+ public string Signature=>string.Join("\n",Files.Select(e=>e.Key+"="+Safe.Hash(e.Value)));
+ public bool Ready(string channel)=>Files.ContainsKey(channel+"/USER/Client/0/Profiles/default/actionmaps.xml") &&
+  (Files.ContainsKey(channel+"/USER/Client/0/Profiles/default/attributes.xml")||Files.ContainsKey(channel+"/USER/Client/0/game.cfg"));
+}
+internal sealed class Stability {
+ string previous; int matches;
+ public bool Accept(Snapshot x,string ch,int count){
+  if(!x.Ready(ch)){Reset();return false;}
+  var signature=x.Signature;
+  matches=signature==previous?matches+1:1; previous=signature;return matches>=count;
+ }
+ public void Reset(){previous=null;matches=0;}
+}
+internal sealed partial class Store {
+ readonly Layout l;
+ public string Latest {get;private set;}
+ string known,latestHash;
+ internal int LastChangeCount {get;private set;}
+ // Signature lines contain validated paths and a fixed-width SHA-256 suffix.
+ static int Changes(string before,string after){
+  var old=(before??"").Split('\n',StringSplitOptions.RemoveEmptyEntries).ToHashSet();
+  var current=after.Split('\n');
+  old.SymmetricExceptWith(current);
+  return old.Select(line=>line[..^65]).Distinct(StringComparer.OrdinalIgnoreCase).Count();
+ }
+ public Store(Layout paths){l=paths;Directory.CreateDirectory(l.Backups);Index();}
+ static readonly string[] defaults={"game.cfg","Profiles/default/actionmaps.xml","Profiles/default/attributes.xml","Profiles/default/profile.xml","Profiles/savedfavorites.xml"};
+ public FileInfo[] History()=>new DirectoryInfo(l.Backups).GetFiles("SC-*.zip").Where(f=>Regex.IsMatch(f.Name,@"^SC-(Profiles|LIVE|Named)-\d")).OrderByDescending(x=>x.LastWriteTimeUtc).ToArray();
+ public static string ProfileName(string input){
+  var invalid=Path.GetInvalidFileNameChars();
+  var clean=new string((input??"").Where(c=>!invalid.Contains(c)&&!char.IsControl(c)&&
+   char.GetUnicodeCategory(c)!=System.Globalization.UnicodeCategory.Format).ToArray());
+  clean=Regex.Replace(clean,@"\s+"," ").Trim(' ','.');
+  if(clean.Length>48)clean=clean[..(char.IsHighSurrogate(clean[47])?47:48)].TrimEnd(' ','.');
+  if(Regex.IsMatch(clean,@"^(CON|PRN|AUX|NUL|CLOCK\$|CONIN\$|CONOUT\$|COM[0-9¹²³]|LPT[0-9¹²³]) *(?:\.|$)",RegexOptions.IgnoreCase|RegexOptions.CultureInvariant))return "";
+  return clean;
+ }
+ public static string DescribeBackup(FileInfo file){
+  var match=Regex.Match(file.Name,@"^SC-(?:Profiles|Named)-\d{8}-\d{6}-\d{3}-[a-f0-9]{8}--(.+)\.zip$");
+  if(file.Name.StartsWith("SC-Named-") && match.Success && Regex.IsMatch(match.Groups[1].Value,@"^(LIVE|PTU)--"))return match.Groups[1].Value[(match.Groups[1].Value.IndexOf("--")+2)..];
+  return match.Success?match.Groups[1].Value:file.Name.StartsWith("SC-LIVE-")?"LIVE":"Settings snapshot";
+ }
+ public void Index(){
+  Latest=History().FirstOrDefault()?.FullName;known=latestHash=null;
+  if(Latest!=null)try{latestHash=Safe.Digest(Latest);known=Open(Latest).Signature;}catch{known=null;}
+ }
+ string Target(string key){
+  Safe.Check(!key.Contains('\\')&&!key.Contains(':')&&!key.Any(char.IsControl) && key.Split('/').All(x=>x.Length>0 && x.TrimEnd(' ','.')==x && !Regex.IsMatch(x,@"^(?:con|prn|aux|nul|com\d|lpt\d)(\.|$)",RegexOptions.IgnoreCase)),"Unsafe snapshot path");
+  string path;
+  if(Regex.IsMatch(key,@"^(LIVE|PTU)/USER/Client/0/(game\.cfg|Profiles/(default/(actionmaps|attributes|profile)\.xml|savedfavorites\.xml)|Controls/Mappings/[^/]+\.xml)\z",RegexOptions.IgnoreCase))
+   path=Path.Combine(l.Base,key.Replace('/','\\'));
+  else if(Regex.IsMatch(key,@"^Graphics/starcitizen_[^/]+/GraphicsSettings/GraphicsSettings\.json\z"))
+   path=Path.Combine(l.Graphics,key[9..].Replace('/','\\'));
+  else throw new InvalidDataException("Unexpected snapshot entry");
+  Safe.Plain(path);return path;
+ }
+ public Snapshot Read(){
+  var state=new Snapshot();
+  void Add(string key){var file=Target(key);if(!File.Exists(file))return;var b=Safe.Read(file);Safe.Validate(key,b);state.Files.Add(key,b);}
+  foreach(string ch in new[]{"LIVE","PTU"}){
+   var prefix=ch+"/USER/Client/0/";
+   foreach(var key in defaults)Add(prefix+key);
+   var maps=Path.Combine(l.Root(ch),@"USER\Client\0\Controls\Mappings");
+   if(Directory.Exists(maps)){Safe.Plain(maps);foreach(var f in Directory.EnumerateFiles(maps,"*.xml"))Add(prefix+"Controls/Mappings/"+Path.GetFileName(f));}
+  }
+  if(Directory.Exists(l.Graphics))foreach(var d in Directory.EnumerateDirectories(l.Graphics,"starcitizen_*"))
+   Add("Graphics/"+Path.GetFileName(d)+"/GraphicsSettings/GraphicsSettings.json");
+  return state;
+ }
+ public Snapshot Open(string file)=>Open(file,out _);
+ Snapshot Open(string file,out ProfileStamp stamp){
+  Safe.Plain(file);using var z=ZipFile.OpenRead(file);var state=new Snapshot();long total=0;
+  Safe.Check(z.Entries.Count>0 && z.Entries.Count<=4096,"Invalid ZIP");
+  foreach(var e in z.Entries){
+   var key=e.FullName;Target(key);
+   Safe.Check(e.Length>0 && e.Length<=8388608 && (total+=e.Length)<=268435456 && !state.Files.ContainsKey(key),"Duplicate or invalid entry");
+   using var stream=e.Open();var b=new byte[(int)e.Length];stream.ReadExactly(b);Safe.Check(stream.ReadByte()==-1,"Entry too large");
+   Safe.Validate(key,b);state.Files.Add(key,b);
+  }
+  stamp=ValidateStamp(file,z.Comment,state);
+  return state;
+ }
+ public bool Save(Snapshot state,bool force=false)=>SaveZip(state,force,"");
+ public void SaveNamed(Snapshot state,string input,string channel){
+  var name=ProfileName(input);
+  l.Root(channel);
+  Safe.Check(!File.Exists(l.Journal),"Resolve pending recovery first");
+  Safe.Check(name.Length>0,"Enter a valid profile name.");
+  Safe.Check(state.Ready(channel),"Incomplete "+channel+" settings");
+  var stamp=new ProfileStamp(name,channel,DateTime.UtcNow,PayloadHash(state));
+  SaveZip(state,true,"--"+channel+"--"+name,stamp);
+  Activate(channel,name);
+ }
+ bool SaveZip(Snapshot state,bool force,string suffix,ProfileStamp stamp=null){
+  Safe.Check(state.Files.Count>0,"No settings available");
+  var signature=state.Signature;
+  if(!force && signature==known && File.Exists(Latest) && Safe.Digest(Latest)==latestHash)return false;
+  Safe.Plain(l.Backups);var path=Path.Combine(l.Backups,(stamp==null?"SC-Profiles-":"SC-Named-")+(stamp?.Utc??DateTime.UtcNow).ToString("yyyyMMdd-HHmmss-fff",System.Globalization.CultureInfo.InvariantCulture)+"-"+Guid.NewGuid().ToString("N")[..8]+suffix+".zip");
+  var tmp=path+".tmp";
+  try{
+   using(var z=ZipFile.Open(tmp,ZipArchiveMode.Create)){
+    if(stamp!=null)z.Comment=JsonSerializer.Serialize(stamp);
+    foreach(var (key,data) in state.Files){using var s=z.CreateEntry(key).Open();s.Write(data);}
+   }
+   using(var f=new FileStream(tmp,FileMode.Open,FileAccess.Write,FileShare.None))f.Flush(true);
+   Safe.Check(Open(tmp,out var recorded).Signature==signature && recorded==stamp,"Local ZIP verification failed");
+   var hash=Safe.Digest(tmp);File.Move(tmp,path);
+   Safe.Check(hash==Safe.Digest(path),"Local ZIP changed");
+   LastChangeCount=Changes(known,signature);
+   Latest=path;latestHash=hash;known=signature;return true;
+  }finally{File.Delete(tmp);}
+ }
+ public bool Copy(string folder,Action syncing){
+  if(string.IsNullOrWhiteSpace(folder)||Latest==null)return false;
+  Safe.Check(Directory.Exists(folder),"Cloud folder unavailable");
+  Safe.Check(known!=null && Safe.Digest(Latest)==latestHash,"Unverified local ZIP");
+  var dest=Path.Combine(folder,Path.GetFileName(Latest));
+  if(File.Exists(dest)){Safe.Check(Safe.Digest(dest)==latestHash,"Different destination file");return false;}
+  var tmp=dest+"."+Guid.NewGuid().ToString("N")+".tmp";
+  try{syncing?.Invoke();File.Copy(Latest,tmp);Safe.Check(Safe.Digest(tmp)==latestHash,"Copy mismatch");File.Move(tmp,dest);return true;}
+  finally{File.Delete(tmp);}
+ }
+ public void Restore(string file,Action idle){
+  void Guard(){idle();Safe.Check(!File.Exists(l.Journal),"Resolve pending recovery first");}
+  Guard();RestoreSnapshot(Open(file),Guard);
+ }
+ void RestoreSnapshot(Snapshot state,Action Guard,bool strict=false){
+  Guard();
+  var plan=state.Files.Select(e=>(path:Target(e.Key),e.Key,e.Value)).Where(x=>!x.Key.StartsWith("Graphics/")||Directory.Exists(Path.GetDirectoryName(x.path))).ToArray();
+  Safe.Check(plan.Length>0,"No matching settings");
+  Safe.Check(!strict||plan.Length==state.Files.Count,"Missing graphics destination");
+  var before=Read();Guard();Save(before,true);
+  foreach(var entry in plan){
+   Safe.Write(entry.path,entry.Value,()=>{
+    Guard();var existed=before.Files.TryGetValue(entry.Key,out var old);
+    Safe.Check(File.Exists(entry.path)==existed && (!existed||Safe.Digest(entry.path)==Safe.Hash(old)),"Concurrent edit. Restore stopped. Previous ZIP retained.");
+   });
+  }
+  Guard();
+  var after=Read();
+  Safe.Check(plan.All(x=>after.Files.TryGetValue(x.Key,out var data)&&Safe.Hash(data)==Safe.Hash(x.Value)),"Restore verification failed");
+  Save(after);
+ }
+}
