@@ -5,7 +5,20 @@ using Timer=System.Windows.Forms.Timer;
 using static Safe;
 
 internal static class Program {
- public const string Signal=@"Local\SCSettingsKeeper-Open-v2";
+ public const string Signal=@"Local\StarKeep-Open-v1";
+ internal const string Instance=@"Local\StarKeep-v1";
+ internal const string LegacyInstance=@"Local\SCSettingsKeeper-v1";
+ internal static bool LegacyRunning(string name){
+  try{
+   if(!Mutex.TryOpenExisting(name,out var mutex))return false;
+   using(mutex){
+    try{if(!mutex.WaitOne(0))return true;}
+    catch(AbandonedMutexException){} // WaitOne granted ownership.
+    mutex.ReleaseMutex();
+    return false;
+   }
+  }catch(UnauthorizedAccessException){return true;}
+ }
  internal static void ValidateChannels(Snapshot state,Devices pads){
   var channels=new[]{"LIVE","PTU"}.Where(state.Ready).ToArray();
   Check(channels.Length>0,"Launch Star Citizen once to initialize LIVE or PTU settings.");
@@ -15,8 +28,8 @@ internal static class Program {
  [STAThread] static int Main(string[] args){
   Application.SetHighDpiMode(HighDpiMode.PerMonitorV2);
   ApplicationConfiguration.Initialize();
-  var layout=Layout.Installed();
   if(args.Contains("--check")){
+   var layout=Layout.Installed();
    try{
     var d=Devices.Get(layout);var s=new Store(layout);
     var state=s.Read();
@@ -25,16 +38,27 @@ internal static class Program {
     layout.Log("Settings check: "+summary);return 0;
    }catch(Exception e){layout.Log("Check failed: "+e.ToString());return 1;}
   }
-  using var mutex=new Mutex(false,@"Local\SCSettingsKeeper-v1");
+  using var mutex=new Mutex(false,Instance);
   bool owned;try{owned=mutex.WaitOne(0);}catch(AbandonedMutexException){owned=true;}
   if(!owned){
    if(EventWaitHandle.TryOpenExisting(Signal,out var ev)){using(ev)ev.Set();}return 0;
   }
+  Layout paths=null;
   try{
-   using var app=new KeeperApp(layout);
-   Application.ThreadException+=(_,e)=>layout.Log("UI error "+e.Exception.Message);
+   if(LegacyRunning(LegacyInstance)){
+    MessageBox.Show("SC Settings Keeper is still running. Exit it from the system tray before starting StarKeep.",
+     "StarKeep",MessageBoxButtons.OK,MessageBoxIcon.Information);
+    return 0;
+   }
+   paths=Layout.Installed();
+   using var app=new KeeperApp(paths);
+   Application.ThreadException+=(_,e)=>paths.Log("UI error "+e.Exception.Message);
    Application.Run(app);return 0;
-  }catch(Exception e){layout.Log("App failed: "+e);return 1;}
+  }catch(Exception e){
+   if(paths!=null)paths.Log("App failed: "+e);
+   else MessageBox.Show(e.Message,"StarKeep",MessageBoxButtons.OK,MessageBoxIcon.Error);
+   return 1;
+  }
   finally{mutex.ReleaseMutex();}
  }
 }
@@ -179,14 +203,14 @@ internal sealed class KeeperApp:ApplicationContext {
   if(!File.Exists(l.Profile("LIVE"))&&File.Exists(l.Profile("PTU")))dash.Channel="PTU";
   ReadGuard();dash.WindowsWatch=File.Exists(l.Signal);
   cloud=File.Exists(l.Cloud)?File.ReadAllText(l.Cloud).Trim():"";dash.CloudText=cloud==""?"Off":"Copy pending";
-  Add("Open Dashboard","open");Add("Play via RSI Launcher","play");Add("Watch launches and controllers","watch");
+  Add("Open StarKeep","open");Add("Play via RSI Launcher","play");Add("Watch launches and controllers","watch");
   Add("Start session now","refresh");Add("Extra process check (2 seconds)","windows");Add("Binding Guard","guard");Add("Auto-Rebinding","auto");
   Add("Lock Bindings on Mismatch","lock");Add("Controller Hub","hub");
   Add("Unlock Bindings","unlock");Add("Restore Previous Binds","previous");
   Add("Save profile…","save");Add("Load profile…","load");Add("Open local backups","folder");Add("Restore a snapshot…","restore");
   Add("Choose library folder…","library");
   Add("Recover interrupted repair","recovery");Add("Past exports","exports");Add("Choose cloud folder…","cloud");Add("Turn off cloud copy","off");
-  Add("Check for Updates","update-check");Add("Exit Keeper","quit");
+  Add("Check for Updates","update-check");Add("Exit StarKeep","quit");
   menu.Opening+=(_,_)=>{Poll();foreach(ToolStripMenuItem item in menu.Items){
    if(item.Name is "update-check" or "update-apply"){
     item.Name=available==null?"update-check":"update-apply";
@@ -204,7 +228,7 @@ internal sealed class KeeperApp:ApplicationContext {
     "watch" or "guard" or "load" or "restore" or "recovery"=>!dash.InGame&&!monitoring,
     "off"=>cloud.Length!=0,_=>true};
   }};
-  tray.Icon=trayIcon;tray.Text="SC Settings Keeper "+KeeperDashboard.Release;tray.ContextMenuStrip=menu;tray.DoubleClick+=(_,_)=>Command("open");
+  tray.Icon=trayIcon;tray.Text="StarKeep "+KeeperDashboard.Release;tray.ContextMenuStrip=menu;tray.DoubleClick+=(_,_)=>Command("open");
   if(!testing){
    Updater.Cleanup(l);
    updateTimer.Tick+=(_,_)=>{
@@ -261,7 +285,7 @@ internal sealed class KeeperApp:ApplicationContext {
    var pads=Devices.Get(l,true);
    dash.PadText=pads.Label;ready=true;dash.Summary=pads.Rows.Length+" trusted devices connected";
    dash.Issue=KeeperTransaction.Competing()?"Close SCLC before launch":"";
-   dash.Info=dash.Issue!=""?"SCLC is running. Close it before launch.":dash.GuardEnabled&&dash.AutoFix?"Keeper confirms the game order at launch.":"Automatic repair paused. Backups remain enabled.";
+   dash.Info=dash.Issue!=""?"SCLC is running. Close it before launch.":dash.GuardEnabled&&dash.AutoFix?"StarKeep confirms the game order at launch.":"Automatic repair paused. Backups remain enabled.";
   }catch(Exception e){
    dash.Issue="Check controllers";dash.Summary="Automatic correction paused";dash.Info=e.Message;dash.PadText="";
    try{
@@ -476,7 +500,7 @@ internal sealed class KeeperApp:ApplicationContext {
    }catch(OperationCanceledException){}catch(Exception ex){l.Log("Exit prompt skipped: "+ex.Message);}
   }
  }
- bool Ask(string text)=>MessageBox.Show(dash,text,"SC Settings Keeper",MessageBoxButtons.YesNo,MessageBoxIcon.Question,MessageBoxDefaultButton.Button2)==DialogResult.Yes;
+ bool Ask(string text)=>MessageBox.Show(dash,text,"StarKeep",MessageBoxButtons.YesNo,MessageBoxIcon.Question,MessageBoxDefaultButton.Button2)==DialogResult.Yes;
  void Restore(string file){
   Session.Idle();Check(!monitoring&&!dash.InGame&&!File.Exists(l.Journal),"Resolve recovery and close the game first.");
   if(!Ask($"Restore {Path.GetFileName(file)}? A backup of your current settings will be saved first."))return;
@@ -524,7 +548,7 @@ internal sealed class KeeperApp:ApplicationContext {
      ReadGuard();break;
     case "unlock":
      Check(!repairing,"Wait for the controller check to finish.");
-     Check(File.Exists(l.Locks),"There are no Keeper locks to release.");
+     Check(File.Exists(l.Locks),"There are no StarKeep locks to release.");
      int released=BindingGuard.Unlock(l,"manual unlock");
      dash.Issue="";toast.Show("Bindings unlocked",$"{released} channel(s) released");break;
     case "previous":
@@ -596,7 +620,7 @@ internal sealed class KeeperApp:ApplicationContext {
       }
      }break;
     case "off":File.Delete(l.Cloud);cloud="";Copy();break;
-    case "repair":MessageBox.Show(dash,"Keeper checks the actual controller order during startup. Reconnect missing hardware before launching. Use Recovery for interrupted repairs or Restore for snapshots.","Controller repair");break;
+    case "repair":MessageBox.Show(dash,"StarKeep checks the actual controller order during startup. Reconnect missing hardware before launching. Use Recovery for interrupted repairs or Restore for snapshots.","Controller repair");break;
     case "recovery":
      Session.Idle();Check(!monitoring&&!dash.InGame && File.Exists(l.Journal),"No interrupted repair is available while idle.");
      if(Ask("Restore verified originals from the interrupted repair? Newer edits are preserved.")){
@@ -604,10 +628,10 @@ internal sealed class KeeperApp:ApplicationContext {
      }break;
     case "quit":
      Check(!repairing,"Please wait for the startup check to finish.");
-     if(!monitoring||Ask("Exit Keeper now? The exit backup will be skipped.")){CancelShutdown();ExitThread();}break;
+     if(!monitoring||Ask("Exit StarKeep now? The exit backup will be skipped.")){CancelShutdown();ExitThread();}break;
     default:if(id.StartsWith("file"))Restore(Selected(dash.SelectedBackup));break;
    }
-  }catch(Exception e){toast.Show("Keeper needs attention",e.Message,false,true);l.Log("Command "+id+": "+e.Message);}
+  }catch(Exception e){toast.Show("StarKeep needs attention",e.Message,false,true);l.Log("Command "+id+": "+e.Message);}
   if(!closing)Refresh();
  }
  protected override void Dispose(bool disposing){

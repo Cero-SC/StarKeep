@@ -7,9 +7,9 @@ using System.Text.RegularExpressions;
 using static Safe;
 
 internal sealed class Updater:IDisposable {
- const string Latest="https://api.github.com/repos/Cero-SC/SC-Settings-Keeper/releases/latest";
+ const string Latest="https://api.github.com/repos/Cero-SC/StarKeep/releases/latest";
  internal sealed record Release(Version Version,Uri Setup,Uri Sums){
-  internal string Name=>$"SCSettingsKeeper-{Version}-Setup.exe";
+  internal string Name=>$"StarKeep-{Version}-Setup.exe";
  }
  internal sealed record Download(string Path,string Digest);
  readonly Layout layout;
@@ -25,7 +25,7 @@ internal sealed class Updater:IDisposable {
   client=new HttpClient(new HttpClientHandler{AllowAutoRedirect=false,UseCookies=false,UseProxy=!loopback}){
    Timeout=Timeout.InfiniteTimeSpan
   };
-  client.DefaultRequestHeaders.UserAgent.ParseAdd("SC-Settings-Keeper/"+KeeperDashboard.Release);
+  client.DefaultRequestHeaders.UserAgent.ParseAdd("StarKeep/"+KeeperDashboard.Release);
   client.DefaultRequestHeaders.Accept.ParseAdd("application/vnd.github+json");
  }
  internal void Validate(Uri url){
@@ -97,7 +97,7 @@ internal sealed class Updater:IDisposable {
     Validate(uri);
     return uri;
    }
-   var setup=Asset($"SCSettingsKeeper-{version}-Setup.exe");
+   var setup=Asset($"StarKeep-{version}-Setup.exe");
    var sums=Asset("SHA256SUMS.txt");
    return setup==null||sums==null?null:new(version,setup,sums);
   }finally{Volatile.Write(ref busy,0);}

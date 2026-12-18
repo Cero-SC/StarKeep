@@ -131,7 +131,7 @@ internal sealed class LoadProfileDialog:ProfileDialog {
  readonly ToolTip tips=new();
  internal NamedProfile Selected {get;private set;}
  internal LoadProfileDialog(NamedProfile[] items,string channel,int? dpi=null):base("Load Profile",740,494,dpi){
-  Line("Keeper backs up current settings before loading this channel and shared graphics.",28,56,684);
+  Line("StarKeep backs up current settings before loading this channel and shared graphics.",28,56,684);
   Line("Profile Name",28,100,280);Line("Channel",322,100,84);Line("Saved locally",420,100,190);
   var rows=new List<(Button name,Label channel,Label time,Label badge)>();
   int page=0;

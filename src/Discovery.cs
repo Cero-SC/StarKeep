@@ -105,7 +105,7 @@ internal static class Discovery {
   foreach(var dir in new[]{layout.Home,layout.Backups}){
    var relative=Path.GetRelativePath(Normalize(dir),resolved);
    Safe.Check(Path.IsPathRooted(relative)||relative==".."||relative.StartsWith(@"..\",StringComparison.Ordinal),
-    "Choose a sync folder outside SC Settings Keeper.");
+    "Choose a sync folder outside StarKeep.");
   }
   return resolved;
  }

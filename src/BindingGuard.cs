@@ -117,7 +117,7 @@ internal static class BindingGuard {
    return count;
   }
  }
- internal static void PrepareForWrite(Layout l){if(File.Exists(l.Locks))Unlock(l,"Keeper write");}
+ internal static void PrepareForWrite(Layout l){if(File.Exists(l.Locks))Unlock(l,"StarKeep write");}
  internal static int RecoverIdle(Layout l,bool inGame,string why)=>inGame?0:Unlock(l,why);
  internal static int Reconnected(Layout l,bool inGame,KeeperPads.Device[] pads)=>
   !inGame&&File.Exists(l.Locks)&&Mismatch(l,pads)==null?Unlock(l,"controllers reconnected"):0;

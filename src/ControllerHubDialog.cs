@@ -69,7 +69,7 @@ internal sealed class ControllerHubDialog:ProfileDialog {
   Attempt(()=>{
    var known=Devices.Registered(l);
    pads=enumerate();slots=ListSlots(known,pads);
-   message.Text=slots.Length==0?"Connect a joystick or pedals to get started.":$"{known.Length} registered  ·  {pads.Length} connected  ·  Labels are stored only in Keeper.";
+   message.Text=slots.Length==0?"Connect a joystick or pedals to get started.":$"{known.Length} registered  ·  {pads.Length} connected  ·  Labels are stored only in StarKeep.";
    message.ForeColor=Color.LightSteelBlue;
    Display();
   });

@@ -6,11 +6,11 @@
     <RuntimeIdentifier>win-x64</RuntimeIdentifier>
     <SelfContained>false</SelfContained>
     <PublishReadyToRun>true</PublishReadyToRun>
-    <AssemblyName>SCSettingsKeeper</AssemblyName>
-    <Version>3.6.1</Version>
-    <FileVersion>3.6.1.0</FileVersion>
-    <AssemblyVersion>3.6.1.0</AssemblyVersion>
-    <InformationalVersion>3.6.1</InformationalVersion>
+    <AssemblyName>StarKeep</AssemblyName>
+    <Version>3.7.0</Version>
+    <FileVersion>3.7.0.0</FileVersion>
+    <AssemblyVersion>3.7.0.0</AssemblyVersion>
+    <InformationalVersion>3.7.0</InformationalVersion>
     <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
     <ApplicationIcon>../Interface/Keeper.ico</ApplicationIcon>
     <ImplicitUsings>enable</ImplicitUsings>

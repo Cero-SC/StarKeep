@@ -8,8 +8,54 @@ using System.Xml;
 internal sealed record Layout(string Home,string Base,string Graphics) {
  public static Layout Installed() {
   var app=Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
-  string home=Path.Combine(app,"SC Settings Keeper");
+  string home=Path.Combine(app,"StarKeep");
+  MigrateLegacyData(Path.Combine(app,"SC Settings Keeper"),home);
   return new(home,Discovery.AutoLibrary(home),Path.Combine(app,"Star Citizen"));
+ }
+ internal static void MigrateLegacyData(string legacyRoot,string targetRoot){
+  if(!Directory.Exists(legacyRoot)||File.Exists(Path.Combine(targetRoot,"controllers.json"))||
+     Directory.Exists(Path.Combine(targetRoot,"Backups")))return;
+  static bool Recoverable(Exception e)=>e is IOException or UnauthorizedAccessException or InvalidDataException;
+  static bool Excluded(string name)=>name.StartsWith(".stage-",StringComparison.OrdinalIgnoreCase)||
+   Regex.IsMatch(name,@"^(?:Versions|Updates|Interface|Keeper\.ps1|README.*\.txt|startup-checks\.txt|pending-repair\.json|guard-locks\.json)$|\.(?:log|tmp|bak)$",
+    RegexOptions.IgnoreCase|RegexOptions.CultureInvariant);
+  static void CopyOne(string source,string destination){
+   try{
+    if(File.Exists(destination)||!File.Exists(source))return;
+    Safe.Plain(source);Safe.Plain(destination);
+    Directory.CreateDirectory(Path.GetDirectoryName(destination));
+    using var input=new FileStream(source,FileMode.Open,FileAccess.Read,FileShare.ReadWrite);
+    string staging=destination+"."+Guid.NewGuid().ToString("N")+".tmp";
+    var output=new FileStream(staging,FileMode.CreateNew,FileAccess.Write,FileShare.None);
+    try{
+     using(output){input.CopyTo(output);output.Flush(true);}
+     File.Move(staging,destination,false);
+    }finally{if(File.Exists(staging))File.Delete(staging);}
+   }catch(Exception e) when(Recoverable(e)){}
+  }
+  static void CopyTree(string source,string destination){
+   try{
+    if(!Directory.Exists(source))return;
+    Safe.Plain(source);Safe.Plain(destination);
+    Directory.CreateDirectory(destination);
+    foreach(var entry in Directory.EnumerateFileSystemEntries(source)){
+     string name=Path.GetFileName(entry);
+     if(Excluded(name))continue;
+     string target=Path.Combine(destination,name);
+     if(Directory.Exists(entry))CopyTree(entry,target);
+     else CopyOne(entry,target);
+    }
+   }catch(Exception e) when(Recoverable(e)){}
+  }
+  var oldPath=Path.TrimEndingDirectorySeparator(Path.GetFullPath(legacyRoot))+Path.DirectorySeparatorChar;
+  var newPath=Path.TrimEndingDirectorySeparator(Path.GetFullPath(targetRoot))+Path.DirectorySeparatorChar;
+  if(oldPath.StartsWith(newPath,StringComparison.OrdinalIgnoreCase)||newPath.StartsWith(oldPath,StringComparison.OrdinalIgnoreCase))return;
+  foreach(string name in new[]{"controllers.json","active-profiles.json","sync-folder.txt","library-folder.txt",
+   "verified-input-order.txt","binding-guard.txt","disable-profile-change-notify","disable-auto-update-check",
+   "pause-auto-rebind","guard-disabled","disable-mismatch-lock","use-windows-notification"})
+   CopyOne(Path.Combine(legacyRoot,name),Path.Combine(targetRoot,name));
+  foreach(string name in new[]{"Backups","Adjusted controls"})
+   CopyTree(Path.Combine(legacyRoot,name),Path.Combine(targetRoot,name));
  }
  public string LibraryFile=>Path.Combine(Home,"library-folder.txt");
  public string Backups=>Path.Combine(Home,"Backups");

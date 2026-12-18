@@ -122,7 +122,7 @@ partial class Tests {
   Click("chkAuto","auto");Click("chkGuard","guard");Click("chkWindows","windows");
   Click("chkNotify","notify");Click("chkAutoupdate","autoupdate");
   Click("update-check","update-check");
-  dash.AvailableUpdateVersion="3.7.0";dash.Render();
+  dash.AvailableUpdateVersion="3.8.0";dash.Render();
   Click("update-apply","update-apply");
   dash.AvailableUpdateVersion="";dash.Render();
   var transfer=controls.Single(c=>c.Name=="transfer");
@@ -139,12 +139,16 @@ partial class Tests {
   Click("minimize");Check(dash.WindowState==FormWindowState.Minimized,"minimize");
   Click("close");Check(!dash.Visible&&!dash.IsDisposed,"tray close");
   Check(tested.SetEquals(controls),"untested control");
+  Check(app.MenuCommands.Single(i=>i.Name=="open").Text=="Open StarKeep"&&
+   app.MenuCommands.Single(i=>i.Name=="quit").Text=="Exit StarKeep","StarKeep tray commands");
+  Check(((NotifyIcon)typeof(KeeperApp).GetField("tray",BindingFlags.NonPublic|BindingFlags.Instance).GetValue(app)).Text=="StarKeep 3.7.0","tray brand");
+  Console.WriteLine("PASS StarKeep tray labels and tooltip");
   var commands="open play watch guard lock hub previous unlock refresh windows auto save load folder restore library recovery exports cloud off update-check quit".Split(' ');
   Check(commands.Order().SequenceEqual(app.MenuCommands.Select(i=>i.Name).Order()),"tray command coverage");
   foreach(var item in app.MenuCommands){routed=null;item.PerformClick();Check(item.Name==routed,"tray command "+item.Name);}
   using(var events=new KeeperEvents(dash,()=>{},()=>{},[],"Keeper-Test-"+Guid.NewGuid().ToString("N"))){}
   Console.WriteLine($"PASS {tested.Count} dashboard controls, {commands.Length} tray command routes, handoff disposal");
-  var folder=Directory.CreateDirectory(Path.Combine("renders","v361")).FullName;
+  var folder=Directory.CreateDirectory(Path.Combine("renders","v370")).FullName;
   using var toast=new Toast(true,96);
   Styles(toast.Card,0x08000088);
   foreach(var state in new[]{"busy","success","warning"}){
@@ -173,7 +177,7 @@ partial class Tests {
 
  static void SetupTest(string tmp){
   string sandbox=Path.Combine(tmp,"install sandbox");
-  string exe=Path.GetFullPath(Path.Combine(AppContext.BaseDirectory,"../../../../../artifacts/setup/SCSettingsKeeper-Setup.exe"));
+  string exe=Path.GetFullPath(Path.Combine(AppContext.BaseDirectory,"../../../../../artifacts/setup/StarKeep-Setup.exe"));
   int exitedPid=0;
   void Execute(bool remove,string error=null,bool missing=false,string pid=null){
    var psi=new ProcessStartInfo(exe){UseShellExecute=false,WorkingDirectory=tmp,RedirectStandardError=true};
@@ -192,8 +196,9 @@ partial class Tests {
    Check(error==null?proc.ExitCode==0:proc.ExitCode==1&&diagnostic.Contains(error),"sandbox installer "+remove+" "+diagnostic);
   }
   Execute(false,"Missing directory for --install-dir",true);
-  using var portable=ZipFile.OpenRead(Path.Combine(Path.GetDirectoryName(exe),"..","SCSettingsKeeper-3.6.1-portable.zip"));
-  Check(portable.Entries.Count==4,"portable payload");
+  using var portable=ZipFile.OpenRead(Path.Combine(Path.GetDirectoryName(exe),"..","StarKeep-3.7.0-portable.zip"));
+  Check(FileVersionInfo.GetVersionInfo(exe).ProductVersion=="3.7.0"&&portable.Entries.Count==4&&
+   portable.GetEntry("StarKeep.exe")!=null&&portable.GetEntry("SCSettingsKeeper.exe")==null,"StarKeep installer and portable payload");
   var conflict=Path.Combine(sandbox,portable.Entries.Last().FullName);
   Text(conflict,"existing content");
   Execute(false,"Existing or damaged file");
@@ -207,6 +212,7 @@ partial class Tests {
    using var stream=entry.Open();
    Check(Digest(Path.Combine(sandbox,entry.FullName))==Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(stream)),"installed file "+entry.Name);
   }
+  Check(File.Exists(Path.Combine(sandbox,"StarKeep.exe"))&&!File.Exists(Path.Combine(sandbox,"SCSettingsKeeper.exe")),"sandbox executable name");
   Check(!File.Exists(Path.Combine(sandbox,"Uninstall.exe")),"unexpected registration");
   var keep=Path.Combine(sandbox,"unrelated.txt");Text(keep,"keep");
   Execute(true);
