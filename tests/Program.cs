@@ -608,7 +608,9 @@ partial class Tests{
     ValidateTree(f);
    }
    view.ApplyDpiMetrics(dpi);
-   Check(view.MinimumSize==new Size(S(980),S(600)),"DPI minimum");
+   // WinForms constrains MinimumSize to the host working area even for hidden previews.
+   using var reference=new Form{FormBorderStyle=FormBorderStyle.None,Location=view.Location,MinimumSize=new Size(S(980),S(600))};
+   Check(view.MinimumSize==reference.MinimumSize,"DPI minimum");
    foreach(int page in new[]{2,1,0}){
     view.Navigate(page);
     view.ChannelFolder=@"C:\Program Files\Roberts Space Industries\StarCitizen\LIVE";

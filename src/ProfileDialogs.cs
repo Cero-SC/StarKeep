@@ -21,7 +21,7 @@ internal abstract class ProfileDialog:Form {
   ApplyDpiMetrics(previewDpi??DeviceDpi);
  }
  internal void ApplyDpiMetrics(int dpi)=>ApplyDpiMetrics(dpi,Location);
- void ApplyDpiMetrics(int dpi,Point origin)=>metrics.Apply(this,dpi,()=>Bounds=new Rectangle(origin,new Size(metrics.S(logical.Width),metrics.S(logical.Height))));
+ void ApplyDpiMetrics(int dpi,Point origin)=>metrics.Apply(this,dpi,()=>HiddenRender.SetBounds(this,new Rectangle(origin,new Size(metrics.S(logical.Width),metrics.S(logical.Height)))));
  protected override void OnLoad(EventArgs e){
   // ShowDialog has assigned its owner and created the handle by this point.
   if(!previewDpi.HasValue)
@@ -39,7 +39,7 @@ internal abstract class ProfileDialog:Form {
    var size=new Size(metrics.S(logical.Width),metrics.S(logical.Height));
    int x=Math.Clamp(anchor.Left+(anchor.Width-size.Width)/2,area.Left,Math.Max(area.Left,area.Right-size.Width));
    int y=Math.Clamp(anchor.Top+(anchor.Height-size.Height)/2,area.Top,Math.Max(area.Top,area.Bottom-size.Height));
-   Bounds=new Rectangle(new Point(x,y),size);
+   HiddenRender.SetBounds(this,new Rectangle(new Point(x,y),size));
   });
  }
  protected override void OnHandleCreated(EventArgs e){

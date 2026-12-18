@@ -161,6 +161,22 @@ partial class Tests {
   KeeperPads.Device[] current=[twins[0],twins[2],new(){name="Auxiliary throttle",instance=Guid.NewGuid(),product=Guid.NewGuid()}];
   var slots=ControllerHubDialog.ListSlots(Devices.Registered(l),current);
   Check(slots.Select(x=>x.Status).SequenceEqual(new[]{"Connected","Missing","Order Shifted","Unregistered"}),"live hub statuses");
+  using(var large=new ControllerHubDialog(l,()=>current,()=>{},144)){
+   _=large.Handle;
+   var limit=SystemInformation.MaxWindowTrackSize;
+   var requested=new Size(Math.Max(1212,limit.Width+32),750);
+   large.ClientSize=requested;
+   var before=large.Size;
+   var file=Path.Combine(tmp,"oversized-hub.png");
+   large.RenderToPng(file);
+   using var png=new Bitmap(file);
+   Check(!large.Visible&&large.Size==requested&&large.ClientSize==requested&&png.Size==requested,"oversized full hub render");
+   ValidateTree(large);
+   int dpi=(limit.Height/500+1)*96;
+   large.ApplyDpiMetrics(dpi);
+   Check(large.Size==new Size(808*dpi/96,500*dpi/96),"hub DPI bounds capped");
+   Console.WriteLine($"PASS hidden full Controller Hub at 144 DPI, max {limit}, before {before}, PNG {png.Size}, DPI resize {large.Size}");
+  }
   using var hub=new ControllerHubDialog(l,()=>current,()=>{},96);
   using var preview=new KeeperApp(l,true);
   var dashboard=preview.dash;dashboard.PreviewDpi=96;

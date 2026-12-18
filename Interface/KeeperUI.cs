@@ -99,7 +99,7 @@ public sealed class KeeperDashboard : Form {
    }
    MinimumSize=minimum;
    target=new(Math.Max(target.Width,minimum.Width),Math.Max(target.Height,minimum.Height));
-   if(suggestedBounds is Rectangle bounds)Bounds=new Rectangle(bounds.Location,target);
+   if(suggestedBounds is Rectangle bounds)HiddenRender.SetBounds(this,new Rectangle(bounds.Location,target));
    else ClientSize=target;
   });
  }
