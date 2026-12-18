@@ -46,7 +46,7 @@ public sealed class KeeperDashboard : Form {
  }
  public KeeperDashboard(){
   SetStyle(Painting,true);
-  Text="SC Settings Keeper";
+  Text="StarKeep";
   FormBorderStyle=FormBorderStyle.None;
   AutoScaleMode=AutoScaleMode.None;
   StartPosition=FormStartPosition.Manual;
@@ -397,12 +397,12 @@ public sealed class KeeperDashboard : Form {
   }
  }
  Grid Header(){
-  var header=Table([-46,-200,1,-46,-46,-46,-46],[1]);
+  var header=Table([-46,-104,1,-46,-46,-46,-46],[1]);
   header.BackColor=Ink(0x081524);header.Padding=new Padding(S(10),0,0,0);
   header.MouseDown+=Drag;
   void DragArea(Control c,int col){c.MouseDown+=Drag;header.Put(c,col);}
   DragArea(new BrandBox{Name="brand",Image=LoadBrand(Path.Combine(AppContext.BaseDirectory,"Interface","logo.png"),Icon),Margin=new Padding(S(6)),Dock=DockStyle.Fill},0);
-  DragArea(Caption("SC Settings Keeper",18),1);
+  DragArea(Caption("StarKeep",18),1);
   DragArea(Caption("v"+Release,13,Muted),2);
   HudButton Tool(string id,string hint,int col,Action click){
    var button=Hud(id,"","chrome",click);

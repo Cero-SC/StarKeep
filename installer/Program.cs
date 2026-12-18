@@ -4,10 +4,10 @@ using System.Security.Cryptography;
 using Microsoft.Win32;
 
 static class Setup {
- const string Title="SC Settings Keeper";
- const string App="SCSettingsKeeper.exe";
+ const string Title="StarKeep";
+ const string App="StarKeep.exe";
  const string Uninstaller="Uninstall.exe";
- const string Key=@"Software\Microsoft\Windows\CurrentVersion\Uninstall\SCSettingsKeeper";
+ const string Key=@"Software\Microsoft\Windows\CurrentVersion\Uninstall\StarKeep";
  static readonly string Version=typeof(Setup).Assembly.GetName().Version.ToString(3);
  static readonly string[] Files=[App,"Interface/Keeper.ico","Interface/orbit.jpg","Interface/logo.png"];
  static string DefaultRoot=>Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),Title,"Versions",Version);
@@ -48,7 +48,7 @@ static class Setup {
    if(File.Exists(path)&&Hash(path).SequenceEqual(Hash(Environment.ProcessPath))){
     // A running image cannot be deleted in place. Retire it outside the version directory.
     if(Same(path,Environment.ProcessPath)){
-     var retired=Path.Combine(Path.GetTempPath(),"Keeper-"+Guid.NewGuid().ToString("N")+".tmp");
+     var retired=Path.Combine(Path.GetTempPath(),"StarKeep-"+Guid.NewGuid().ToString("N")+".tmp");
      File.Move(path,retired);
      try{File.Delete(retired);}catch(IOException){}catch(UnauthorizedAccessException){}
     }else File.Delete(path);
@@ -149,7 +149,7 @@ static class Setup {
     }
     var desk=Option("Create a Desktop shortcut",165,desktop,desktop);
     var start=Option("Create a Start Menu shortcut",201,menu,menu);
-    var run=Option("Launch Keeper after installation",237,launch,true);
+    var run=Option("Launch StarKeep after installation",237,launch,true);
     Button Action(string text,int x,DialogResult result){
      bool primary=result==DialogResult.OK;
      var b=new Button{Text=text,Bounds=new(x,298,134,42),DialogResult=result,FlatStyle=FlatStyle.Flat,

@@ -1,64 +1,64 @@
-# SC Settings Keeper 3.6.1
+# StarKeep 3.7.0
 
-Keeper is an independent Windows x64 utility for Star Citizen LIVE and PTU. It keeps versioned local backups, manages named profiles, and can correct the controller slot order in actionmaps.xml during a guarded startup window. The desktop notifications are separate, non-activating Windows forms.
+[StarKeep](https://github.com/Cero-SC/StarKeep) is an independent Windows x64 tray app for Star Citizen LIVE and PTU. It backs up settings, tracks controllers and can repair changed joystick slot assignments during startup. The dashboard and desktop notices use the Starship Delta icon.
 
-## Download and install
+## Install or run portably
 
-1. Open **Releases** in this GitHub repository. Download **SCSettingsKeeper-3.6.1-Setup.exe** and **SHA256SUMS.txt** from the same release. Windows x64 is required. The installer includes .NET.
-2. Compare the SHA-256 digest of the downloaded file with the corresponding line in SHA256SUMS.txt. In PowerShell, run `Get-FileHash .\SCSettingsKeeper-3.6.1-Setup.exe -Algorithm SHA256` from the download folder.
-3. Exit any previous Keeper instance from the tray. Run Setup as your own user. Choose Desktop and Start Menu shortcuts, and optionally select **Launch Keeper after installation**. Setup installs into `%LOCALAPPDATA%\SC Settings Keeper\Versions\3.6.1`. It leaves older version directories and Windows Startup alone.
-4. To remove Keeper, exit it and use **Settings → Apps → Installed apps → SC Settings Keeper → Uninstall**. Installer-managed shortcuts and unchanged application files are removed. Profiles, backups, settings and previous versions remain available.
+1. From [StarKeep releases](https://github.com/Cero-SC/StarKeep/releases), download `StarKeep-3.7.0-Setup.exe` or `StarKeep-3.7.0-portable.zip` and the matching `SHA256SUMS.txt`.
+2. Run `Get-FileHash .\StarKeep-3.7.0-Setup.exe -Algorithm SHA256` in PowerShell, substituting the ZIP filename for a portable installation. Compare the result with the exact filename in the checksum list before continuing.
+3. Exit any previous version using its tray menu. Run Setup as your Windows user. Choose the Desktop and Start Menu shortcuts you want. Setup includes .NET and installs to `%LOCALAPPDATA%\StarKeep\Versions\3.7.0`. It leaves Windows Startup and earlier versions alone.
+4. For portable use, extract the full ZIP to an empty directory. Keep the `Interface` folder beside `StarKeep.exe`. Both editions use the same per-user data folder.
 
-For portable use, download and verify the **portable.zip** instead. Extract the whole ZIP into an empty directory and keep **Interface** next to **SCSettingsKeeper.exe**. Portable mode shares the same per-user settings and backup folder.
+Close the dashboard to leave protection running. Choose **Open StarKeep** or double-click the tray icon to return. **Exit StarKeep** ends monitoring. To uninstall, use **Settings → Apps → Installed apps → StarKeep**. User profiles, backups and previous versions remain available.
 
-## In-app updates
+## Moving from SC Settings Keeper
 
-Keeper checks the latest stable GitHub release about 12 seconds after startup and every six hours while idle. Turn off **Auto-check for updates** in Settings to use manual checks only. You can check from Settings or the tray. Dismissing an update banner leaves the available version there for later.
+Close the game and resolve pending repairs or locked bindings in the previous app before switching. Exit the old tray app. StarKeep checks for the legacy instance before opening its dashboard.
 
-Choose **Update Now** to download the installer and its release checksum. Keeper verifies the SHA-256 digest before launching Setup. Both assets come from the same release, so this check relies on the security of the publishing account. Background failures are logged quietly. A failed verification leaves Keeper open.
+On first start, if `%LOCALAPPDATA%\StarKeep` contains neither `controllers.json` nor a `Backups` directory, StarKeep copies supported data from `%LOCALAPPDATA%\SC Settings Keeper`. This includes controller registration and order, active profiles, library and cloud paths, preference flags, backups and adjusted controls. The source stays intact. Existing destination files are preserved.
 
-Setup installs for the current Windows user, updates shortcuts and the uninstall entry, and starts the new version after waiting up to ten seconds for the previous process. Older versions, profiles and backups stay in place. Updating a portable copy through the app also uses the standard per-user installation location.
+Installed programs, update downloads, interface files, repair journals, lock records, logs and staging files are excluded. Unreadable files are skipped individually. Check your profiles and controllers after migration. If a file was locked, the original remains in the old folder. Once either first-run condition is no longer met, automatic migration stops.
 
-## First launch
+## Controller Hub and Binding Guard
 
-- Connect all sticks and pedals before opening Keeper. If no profile exists, configure the controllers in the game, exit, and reopen Keeper. Keeper can establish trust automatically from a matching LIVE or PTU slot list with unique product IDs. For manual setup, open **Controller Hub**, check the displayed order, and choose **Register Connected Set** with the game closed. Confirm any replacement. Friendly labels are local to Keeper.
-- Keeper checks the saved library override, RSI settings and logs, uninstall locations and standard fixed-drive folders. Use **Settings → Library Folder** to select a library containing StarCitizen or the StarCitizen directory itself. The override is stored in `library-folder.txt` under the Keeper data folder. A disconnected override stays selected.
-- Choose LIVE or PTU to view its profile. **Play** opens the official RSI Launcher. Choose the game channel in that launcher. The tray keeps monitoring after the dashboard closes. Exit Keeper from the tray to stop.
-- The automatic repair uses on-disk controller bindings and a fresh game log. **Keybinds applied** means the file was updated and verified. Check controls in game before flying. It cannot confirm when the game consumed that file. Turn off Binding Guard in Settings for backup-only operation. Resolve pending repairs using Recovery before making changes.
-- **Save** adds a verified named revision. **Load** requires the game closed and creates a verified safety backup before restoring that channel and shared graphics. The Backups tab supports full snapshot restore. Loading also rotates **Backup before install** for that channel. Safety slots are marked **Safety** in the profile library and are separate from any user profile with the same name.
-- Local ZIPs are in `%LOCALAPPDATA%\SC Settings Keeper\Backups`. Optional sync copies verified ZIPs to a folder outside Keeper. Your sync provider handles upload. A successful copy only confirms local delivery.
+- Connect your sticks and pedals. Use **Settings → Library Folder** if automatic detection misses your StarCitizen directory. Initialize each channel's settings in the game before managing it.
+- In **Controller Hub**, review connected, missing, shifted and unregistered devices. With the game closed, select **Register Connected Set** to trust the current Windows order. Friendly labels stay in StarKeep.
+- **Binding Guard** controls **Auto-Rebinding** and **Lock Bindings on Mismatch**. Auto-Rebinding checks fresh startup evidence, validates controller IDs, and uses verified replacements and a recovery journal for affected LIVE and PTU files. Identical devices require distinct instance evidence. Ambiguous order is never guessed.
+- When hardware differs, StarKeep can back up the affected bindings and set the Windows read-only attribute to block ordinary writes. StarKeep releases its locks at game exit, on idle startup or after a verified idle reconnection. **Unlock Bindings** releases them manually. Use **Recovery** for interrupted repairs.
+- **Restore Previous Binds** steps back through eligible changes. Binding history retains the original and 24 recent groups per channel. Pre-lock retention keeps the newest 10 groups and any still needed by active locks.
 
-Keeper does not inject into game processes, read game memory, intercept traffic or automate gameplay. No affiliation with or endorsement by RSI or Easy Anti-Cheat is claimed.
+**Play** opens the official RSI Launcher. Select the game channel there. A late attachment or inconclusive launch check is logged quietly. The next fresh launch checks the order again. A verified file change cannot establish when the game read the file. Check controls before flying.
 
-## Sessions and transfers
+## Named and rolling safety profiles
 
-- If Keeper joins an existing session after the repair window closes, or no fresh controller order arrives, Keeper logs the result quietly and continues automatic backups. A confirmed Binding Guard lock still shows a warning. The next normal launch checks controller order again.
-- When Keeper detects a launch it reads the active channel and shared graphics separately from repair. It reuses the original bindings captured by repair when available. The ZIP is verified after the launch check. A passive watcher cannot guarantee capture before the game first accesses its files.
-- At exit Keeper waits for stable files and silently backs up changes. **Profile change notifications** is on by default. The banner pauses while hovered and closes after about 14 seconds. Only **Save Profile** opens the naming dialog. Disabling the banner leaves backups and optional cloud-folder copies enabled.
-- With both channels initialized and the game closed, use **Settings → Transfer Settings**. Check the direction and controller warning. Transfer copies channel files, preserves target-only files and shared graphics, and saves the previous target in its **Autosave** slot.
-- Each channel has one rolling slot of each safety type. Keeper verifies a replacement ZIP before swapping it into place. User-named revisions are retained indefinitely. Local retention keeps the newest 20 automatic ZIPs and 10 Binding Guard snapshot folders, plus any still needed by active locks. Cloud copies are managed separately.
+**Save** records a named revision. **Load** requires the game closed and creates a verified **Backup before install** for the target channel before restoring its settings and shared graphics. Each channel remembers its active named profile independently.
 
-## Binding Guard
+**Transfer Settings** supports LIVE ↔ PTU with both channels initialized and the game closed. Confirm the direction and check any controller compatibility warning. StarKeep first saves the target in **Autosave**, then copies the source channel's settings and bindings. Shared graphics and target-only files stay in place.
 
-Binding Guard defaults to on for new users. An existing pause from 3.3.0 is honored. The master switch controls both options below.
+Each channel has one rolling slot of each safety type. StarKeep verifies the staged ZIP before replacing the previous slot. User-named revisions are retained indefinitely. StarKeep keeps the 20 newest automatic ZIPs under `%LOCALAPPDATA%\StarKeep\Backups`.
 
-- **Auto-Rebinding** checks the launch order against the registered controllers. When the evidence is sufficient, Keeper updates affected LIVE and PTU bindings together using verified file replacements and a recovery journal. Identical products use distinct DirectInput instance IDs. If the XML or game log cannot identify the individual sticks, Keeper refuses to guess.
-- **Lock Bindings on Mismatch** saves a copy under Backups/BindingGuard and marks each affected actionmaps.xml read-only. This blocks ordinary writes. It cannot prevent a program from removing the attribute or guarantee protection before the first game read. Keeper releases its own locks on game exit, at idle startup, or on reconnect while idle. Use **Unlock Bindings** to release them manually. Keep guard-locks.json until the locks are cleared.
+StarKeep captures launch settings separately from repair and waits for stable files at exit. A change notice opens the naming dialog only when you click **Save Profile**. Dismissing it or disabling **Profile change notifications** leaves automatic backups enabled. Optional cloud sync copies verified ZIPs to a local folder. Your sync provider handles uploading.
 
-**Restore Previous Binds** in Settings reverts the most recent eligible change after confirmation with the game closed. Repeating it steps back through earlier changes. Backups/Snapshots retains the earliest and 24 most recent groups per channel, keeping paired revisions together.
+## In-app auto-updates
+
+StarKeep checks the latest stable release of [Cero-SC/StarKeep](https://github.com/Cero-SC/StarKeep) about 12 seconds after startup and every six hours while idle. Disable **Auto-check for updates** to check manually from Settings or the tray.
+
+Choose **Update Now** to download the installer and checksum list. StarKeep validates HTTPS hosts and redirects and checks the installer SHA-256 twice before handing off to Setup. Both files come from the same release and rely on the security of the publishing account. Updating a portable copy installs the new version in the standard per-user location.
+
+## Passive operation and RSI ToS / EAC
+
+StarKeep uses Windows process notifications, DirectInput device enumeration, game logs and local settings files. It does not inject code, read game memory, intercept packets, automate gameplay, install input hooks or draw in-game overlays. Desktop notices are separate Windows forms. StarKeep is independent of RSI and Easy Anti-Cheat. No endorsement, approval or guarantee against anti-cheat flags is implied.
 
 ## Build and test
 
-Use PowerShell on Windows x64 with the .NET 10 SDK and NuGet access. From the repository root run
+Use PowerShell from the repository root with the local .NET 10 SDK on Windows x64.
 
 ```powershell
-dotnet build src/Keeper.csproj -c Release --no-incremental
-dotnet build installer/Setup.csproj -c Release --no-incremental
-dotnet run --project tests/KeeperTests.csproj -c Release
+.\sdk\dotnet.exe build src\Keeper.csproj -c Release --no-incremental
+.\sdk\dotnet.exe build installer\Setup.csproj -c Release --no-incremental
+.\sdk\dotnet.exe run --project tests\KeeperTests.csproj -c Release
 ```
 
-Use `.\sdk\dotnet.exe` in place of `dotnet` if using a local SDK. Building Setup stages a self-contained application and embeds its portable ZIP. The test build publishes Setup locally to `artifacts/setup` and exercises a silent install and uninstall in a disposable directory. Tests use generic XML from `tests/fixtures`. No live game install or personal bindings are required. Preview PNGs go into `renders/v361`.
+The source project retains its internal filename and builds `StarKeep.exe`. Tests use synthetic game files, isolated migration folders, a loopback release server and a disposable installation with shortcuts and registry writes disabled. DPI previews are saved to `renders/v370`.
 
-To package directly, run `dotnet publish installer/Setup.csproj -c Release -o artifacts/setup`. The single-file installer is `artifacts/setup/SCSettingsKeeper-Setup.exe`. The portable ZIP is under `artifacts`. The isolated installer switches are `--install-dir <empty-directory> --no-shortcuts --no-registry --quiet`. Repeat with `--uninstall` to remove the same files.
-
-The release workflow tests both packages and produces SHA256SUMS.txt. A matching version tag such as `v3.6.1` publishes assets to the GitHub release. Manual runs from branches create draft releases.
+The build produces `artifacts/StarKeep-3.7.0-portable.zip`. The test build packages `artifacts/setup/StarKeep-Setup.exe`. The Windows release workflow stages the versioned installer, portable ZIP and SHA-256 checksums in `dist` and uses the artifact name `starkeep-windows`.
