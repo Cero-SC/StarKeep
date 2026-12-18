@@ -24,6 +24,9 @@ internal sealed record Layout(string Home,string Base,string Graphics) {
  public bool Rebind=>GuardEnabled&&!File.Exists(Pause);
  public bool Protect=>GuardEnabled&&!File.Exists(NoLock);
  public string Pause=>Path.Combine(Home,"pause-auto-rebind");
+ public string NoNotify=>Path.Combine(Home,"disable-profile-change-notify");
+ public bool NotifyChanges=>!File.Exists(NoNotify);
+ public bool BothInstalled=>File.Exists(Profile("LIVE"))&&File.Exists(Profile("PTU"));
  public string Cloud=>Path.Combine(Home,"sync-folder.txt");
  public string Signal=>Path.Combine(Home,"use-windows-notification");
  public string Root(string key)=>Path.Combine(Base,key is "LIVE" or "PTU"?key:throw new InvalidDataException("Unknown channel"));
@@ -42,8 +45,8 @@ internal static class Safe {
    catch(FileNotFoundException){}catch(DirectoryNotFoundException){}
   }
  }
- public static byte[] Read(string file){
-  Plain(file);using var f=File.OpenRead(file);
+ public static byte[] Read(string file,FileShare share=FileShare.Read){
+  Plain(file);using var f=new FileStream(file,FileMode.Open,FileAccess.Read,share);
   Check(f.Length>0 && f.Length<=8388608,"Invalid profile size");
   var b=new byte[(int)f.Length]; f.ReadExactly(b);Check(f.ReadByte()==-1,"File changed");return b;
  }
@@ -78,6 +81,12 @@ internal static class Safe {
 internal sealed class Snapshot {
  public SortedDictionary<string,byte[]> Files=new(StringComparer.OrdinalIgnoreCase);
  public string Signature=>string.Join("\n",Files.Select(e=>e.Key+"="+Safe.Hash(e.Value)));
+ public Snapshot Scope(string channel,bool graphics=true){
+  var result=new Snapshot();
+  foreach(var (key,value) in Files)
+   if(key.StartsWith(channel+"/")||graphics&&key.StartsWith("Graphics/"))result.Files.Add(key,value);
+  return result;
+ }
  public bool Ready(string channel)=>Files.ContainsKey(channel+"/USER/Client/0/Profiles/default/actionmaps.xml") &&
   (Files.ContainsKey(channel+"/USER/Client/0/Profiles/default/attributes.xml")||Files.ContainsKey(channel+"/USER/Client/0/game.cfg"));
 }
@@ -96,7 +105,7 @@ internal sealed partial class Store {
  string known,latestHash;
  internal int LastChangeCount {get;private set;}
  // Signature lines contain validated paths and a fixed-width SHA-256 suffix.
- static int Changes(string before,string after){
+ internal static int Changes(string before,string after){
   var old=(before??"").Split('\n',StringSplitOptions.RemoveEmptyEntries).ToHashSet();
   var current=after.Split('\n');
   old.SymmetricExceptWith(current);
@@ -104,7 +113,7 @@ internal sealed partial class Store {
  }
  public Store(Layout paths){l=paths;Directory.CreateDirectory(l.Backups);Index();}
  static readonly string[] defaults={"game.cfg","Profiles/default/actionmaps.xml","Profiles/default/attributes.xml","Profiles/default/profile.xml","Profiles/savedfavorites.xml"};
- public FileInfo[] History()=>new DirectoryInfo(l.Backups).GetFiles("SC-*.zip").Where(f=>Regex.IsMatch(f.Name,@"^SC-(Profiles|LIVE|Named)-\d")).OrderByDescending(x=>x.LastWriteTimeUtc).ToArray();
+ public FileInfo[] History()=>new DirectoryInfo(l.Backups).GetFiles("SC-*.zip").Where(f=>Regex.IsMatch(f.Name,@"^SC-(?:(Profiles|LIVE|Named)-\d|Safety-(LIVE|PTU)--)")).OrderByDescending(x=>x.LastWriteTimeUtc).ToArray();
  readonly Dictionary<(string Path,long Size,long Ticks),string> rows=new();
  internal int RowValidations {get;private set;}
  public string[] HistoryRows(){
@@ -138,12 +147,13 @@ internal sealed partial class Store {
   return clean;
  }
  public static string DescribeBackup(FileInfo file){
+  if(file.Name.StartsWith("SC-Safety-"))return Path.GetFileNameWithoutExtension(file.Name).Split("--")[1];
   var match=Regex.Match(file.Name,@"^SC-(?:Profiles|Named)-\d{8}-\d{6}-\d{3}-[a-f0-9]{8}--(.+)\.zip$");
   if(file.Name.StartsWith("SC-Named-") && match.Success && Regex.IsMatch(match.Groups[1].Value,@"^(LIVE|PTU)--"))return match.Groups[1].Value[(match.Groups[1].Value.IndexOf("--")+2)..];
   return match.Success?match.Groups[1].Value:file.Name.StartsWith("SC-LIVE-")?"LIVE":"Settings snapshot";
  }
  public void Index(){
-  Latest=History().FirstOrDefault()?.FullName;known=latestHash=null;
+  Latest=History().FirstOrDefault(f=>!f.Name.StartsWith("SC-Safety-"))?.FullName;known=latestHash=null;
   if(Latest!=null)try{latestHash=Safe.Digest(Latest);known=Open(Latest).Signature;}catch{known=null;}
  }
  string Target(string key){
@@ -156,10 +166,16 @@ internal sealed partial class Store {
   else throw new InvalidDataException("Unexpected snapshot entry");
   Safe.Plain(path);return path;
  }
- public Snapshot Read(){
+ public Snapshot Read(string only=null){
   var state=new Snapshot();
-  void Add(string key){var file=Target(key);if(!File.Exists(file))return;var b=Safe.Read(file);Safe.Validate(key,b);state.Files.Add(key,b);}
+  void Add(string key){
+   var file=Target(key);if(!File.Exists(file))return;
+   // A launch reader must not prevent a concurrent atomic replacement.
+   var b=Safe.Read(file,only==null?FileShare.Read:FileShare.ReadWrite|FileShare.Delete);
+   Safe.Validate(key,b);state.Files.Add(key,b);
+  }
   foreach(string ch in new[]{"LIVE","PTU"}){
+   if(only!=null&&only!=ch)continue;
    var prefix=ch+"/USER/Client/0/";
    foreach(var key in defaults)Add(prefix+key);
    var maps=Path.Combine(l.Root(ch),@"USER\Client\0\Controls\Mappings");
@@ -168,6 +184,28 @@ internal sealed partial class Store {
   if(Directory.Exists(l.Graphics))foreach(var d in Directory.EnumerateDirectories(l.Graphics,"starcitizen_*"))
    Add("Graphics/"+Path.GetFileName(d)+"/GraphicsSettings/GraphicsSettings.json");
   return state;
+ }
+ internal bool SaveLaunch(Snapshot captured,string channel){
+  var state=captured.Scope(channel);
+  Safe.Check(state.Ready(channel),"Incomplete launch settings");
+  foreach(var file in History().Where(IsAuto)){
+   Snapshot previous;
+   try{previous=Open(file.FullName);}
+   catch(Exception e) when(e is IOException or InvalidDataException or XmlException or JsonException){
+    l.Log("Unreadable launch baseline: "+file.Name);break;
+   }
+   if(!previous.Ready(channel))continue;
+   if(previous.Scope(channel).Signature==state.Signature)return false;
+   break;
+  }
+  return Save(state,true);
+ }
+ static bool IsAuto(FileInfo f)=>Regex.IsMatch(f.Name,@"^SC-Profiles-\d{8}-\d{6}-\d{3}-[a-f0-9]{8}\.zip$");
+ internal void PruneAutoBackups(){
+  foreach(var old in History().Where(IsAuto).Skip(20)){
+   Safe.Plain(old.FullName);
+   if(old.FullName!=Latest)File.Delete(old.FullName);
+  }
  }
  public Snapshot Open(string file)=>Open(file,out _);
  Snapshot Open(string file,out ProfileStamp stamp){
@@ -198,18 +236,27 @@ internal sealed partial class Store {
   var signature=state.Signature;
   if(!force && signature==known && File.Exists(Latest) && Safe.Digest(Latest)==latestHash)return false;
   Safe.Plain(l.Backups);var path=Path.Combine(l.Backups,(stamp==null?"SC-Profiles-":"SC-Named-")+(stamp?.Utc??DateTime.UtcNow).ToString("yyyyMMdd-HHmmss-fff",System.Globalization.CultureInfo.InvariantCulture)+"-"+Guid.NewGuid().ToString("N")[..8]+suffix+".zip");
+  bool rolling=stamp?.Safety==true;
+  if(rolling)path=Path.Combine(l.Backups,$"SC-Safety-{stamp.Channel}--{stamp.Name}.zip");
+  Safe.Plain(path);
   var tmp=path+".tmp";
   try{
+   Safe.Plain(tmp);
+   if(rolling&&File.Exists(tmp))File.Delete(tmp); // Abandoned staging file. The committed slot is still intact.
    using(var z=ZipFile.Open(tmp,ZipArchiveMode.Create)){
     if(stamp!=null)z.Comment=JsonSerializer.Serialize(stamp);
     foreach(var (key,data) in state.Files){using var s=z.CreateEntry(key).Open();s.Write(data);}
    }
    using(var f=new FileStream(tmp,FileMode.Open,FileAccess.Write,FileShare.None))f.Flush(true);
    Safe.Check(Open(tmp,out var recorded).Signature==signature && recorded==stamp,"Local ZIP verification failed");
-   var hash=Safe.Digest(tmp);File.Move(tmp,path);
+   var hash=Safe.Digest(tmp);
+   if(rolling&&File.Exists(path))Safe.Replace(tmp,path,null);else File.Move(tmp,path);
    Safe.Check(hash==Safe.Digest(path),"Local ZIP changed");
+   if(rolling)return true;
    LastChangeCount=Changes(known,signature);
-   Latest=path;latestHash=hash;known=signature;return true;
+   Latest=path;latestHash=hash;known=signature;
+   if(stamp==null)try{PruneAutoBackups();}catch(Exception e){l.Log("Backup retention deferred: "+e.Message);}
+   return true;
   }finally{File.Delete(tmp);}
  }
  public bool Copy(string folder,Action syncing){
@@ -227,12 +274,15 @@ internal sealed partial class Store {
   void Guard(){idle();Safe.Check(!File.Exists(l.Journal),"Resolve pending recovery first");}
   Guard();RestoreSnapshot(Open(file),Guard);
  }
- void RestoreSnapshot(Snapshot state,Action Guard,bool strict=false){
+ void RestoreSnapshot(Snapshot state,Action Guard,bool strict=false,string channel=null,string slot=null,string expected=null){
   Guard();
   var plan=state.Files.Select(e=>(path:Target(e.Key),e.Key,e.Value)).Where(x=>!x.Key.StartsWith("Graphics/")||Directory.Exists(Path.GetDirectoryName(x.path))).ToArray();
   Safe.Check(plan.Length>0,"No matching settings");
   Safe.Check(!strict||plan.Length==state.Files.Count,"Missing graphics destination");
-  var before=Read();Guard();Save(before,true);
+  var before=Read();Guard();
+  Safe.Check(expected==null||expected==before.Signature,"Settings changed. Reopen Transfer Settings.");
+  Save(before);
+  if(slot!=null){Guard();SaveSafety(before,channel,slot);}
   var changes=plan.Where(x=>x.Key.EndsWith("/actionmaps.xml",StringComparison.OrdinalIgnoreCase)
    &&before.Files.TryGetValue(x.Key,out var old)&&!old.SequenceEqual(x.Value)).ToArray();
   if(plan.Any(x=>x.Key.EndsWith("/actionmaps.xml",StringComparison.OrdinalIgnoreCase))){

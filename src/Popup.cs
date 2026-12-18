@@ -24,6 +24,44 @@ internal static class HiddenRender {
 
 public sealed class KeeperNotice : Form {
  internal bool Busy,Warning;
+ internal string ChangedTitle,ChangedDetail;
+ internal Action<bool> Choice;
+ internal bool Prompt=>Choice!=null;
+ int LogicalWidth=>Prompt?560:452;
+ int LogicalHeight=>Prompt?164:84;
+ static readonly Rectangle SaveArea=new(390,110,148,36),CloseArea=new(510,8,40,40);
+ Point Logical(Point p)=>Width<=0||Height<=0?Point.Empty:new(p.X*LogicalWidth/Width,p.Y*LogicalHeight/Height);
+ protected override void OnMouseMove(MouseEventArgs e){
+  base.OnMouseMove(e);
+  Cursor=Prompt&&(SaveArea.Contains(Logical(e.Location))||CloseArea.Contains(Logical(e.Location)))?Cursors.Hand:Cursors.Default;
+ }
+ protected override void OnMouseClick(MouseEventArgs e){
+  base.OnMouseClick(e);
+  if(!Prompt||e.Button!=MouseButtons.Left)return;
+  var point=Logical(e.Location);
+  if(SaveArea.Contains(point))Choice(true);
+  else if(CloseArea.Contains(point))Choice(false);
+ }
+ void PaintPrompt(Graphics g){
+  g.ScaleTransform(Width/560f,Height/164f);
+  using var edge=new Pen(Color.FromArgb(59,99,131));
+  using var cyan=new SolidBrush(Color.FromArgb(130,212,255));
+  using var muted=new SolidBrush(Color.LightSteelBlue);
+  using var ink=new SolidBrush(BackColor);
+  using var title=new Font("Segoe UI",19,FontStyle.Bold,GraphicsUnit.Pixel);
+  using var text=new Font("Segoe UI",14,GraphicsUnit.Pixel);
+  using var button=new Font("Segoe UI",15,FontStyle.Bold,GraphicsUnit.Pixel);
+  using var center=new StringFormat{Alignment=StringAlignment.Center,LineAlignment=StringAlignment.Center};
+  g.DrawRectangle(edge,0,0,559,163);
+  g.FillRectangle(cyan,0,0,4,164);
+  using var bounds=new StringFormat{Trimming=StringTrimming.EllipsisCharacter,FormatFlags=StringFormatFlags.NoWrap};
+  g.DrawString(ChangedTitle,title,Brushes.White,new RectangleF(22,16,480,30),bounds);
+  bounds.FormatFlags=StringFormatFlags.LineLimit;
+  g.DrawString(ChangedDetail,text,muted,new RectangleF(22,48,516,56),bounds);
+  g.FillRectangle(cyan,SaveArea);
+  g.DrawString("Save Profile",button,ink,SaveArea,center);
+  g.DrawString("×",title,muted,CloseArea,center);
+ }
  protected override bool ShowWithoutActivation=>true;
  protected override CreateParams CreateParams {
   get{var p=base.CreateParams;p.ExStyle|=0x08000000|0x80|8;return p;}
@@ -45,7 +83,7 @@ public sealed class KeeperNotice : Form {
  internal void PositionOnMonitor(Rectangle area){
   int dpi=KeeperDashboard.MonitorDpi(area,DeviceDpi);
   metrics.Apply(this,dpi,()=>{
-   var size=new Size(metrics.S(452),metrics.S(84));
+   var size=new Size(metrics.S(LogicalWidth),metrics.S(LogicalHeight));
    Bounds=new Rectangle(area.Left+(area.Width-size.Width)/2,area.Bottom-size.Height-metrics.S(14),size.Width,size.Height);
   });
  }
@@ -62,7 +100,7 @@ public sealed class KeeperNotice : Form {
  internal readonly DpiLayout metrics=new();
  internal int? PreviewDpi;
  internal void ApplyDpiMetrics(int dpi)=>ApplyDpiMetrics(dpi,Location);
- void ApplyDpiMetrics(int dpi,Point origin)=>metrics.Apply(this,dpi,()=>Bounds=new Rectangle(origin,new Size(metrics.S(452),metrics.S(84))));
+ void ApplyDpiMetrics(int dpi,Point origin)=>metrics.Apply(this,dpi,()=>Bounds=new Rectangle(origin,new Size(metrics.S(LogicalWidth),metrics.S(LogicalHeight))));
  protected override void OnHandleCreated(EventArgs e){
   base.OnHandleCreated(e);
   ApplyDpiMetrics(PreviewDpi??DeviceDpi);
@@ -72,7 +110,7 @@ public sealed class KeeperNotice : Form {
  internal bool Offscreen;
  internal float AnimationPhase {get;private set;}
  internal bool Animating=>animation.Enabled;
- internal bool CanAnimate=>Visible&&!Offscreen&&!Disposing&&!IsDisposed&&!Warning;
+ internal bool CanAnimate=>Visible&&!Offscreen&&!Disposing&&!IsDisposed&&!Warning&&!Prompt;
  internal void SetAnimationPhase(float phase){
   float value=Math.Clamp(phase,0f,1f);
   if(value==AnimationPhase)return;
@@ -108,6 +146,7 @@ public sealed class KeeperNotice : Form {
   var g=e.Graphics;
   g.Clear(BackColor);base.OnPaint(e);
   g.SmoothingMode=SmoothingMode.AntiAlias;
+  if(Prompt){PaintPrompt(g);return;}
   g.ScaleTransform(Width/452f,Height/84f);
   var cyan=Color.FromArgb(78,209,255);
   var accent=Warning?Color.FromArgb(255,189,90):Busy?cyan:Color.FromArgb(85,233,177);
@@ -178,10 +217,36 @@ internal sealed class Toast : IDisposable {
   Card.metrics.Capture(Card,true);
   ApplyDpiMetrics(dpi??Card.DeviceDpi);
   Card.VisibleChanged+=(_,_)=>{if(!Card.Visible)timer.Stop();};
-  timer.Tick+=(_,_)=>Dismiss();
+  timer.Tick+=(_,_)=>{
+   if(!Card.Prompt){Dismiss();return;}
+   TickPrompt(Environment.TickCount64,Card.ClientRectangle.Contains(Card.PointToClient(Cursor.Position)));
+  };
  }
  internal void ApplyDpiMetrics(int dpi)=>Card.ApplyDpiMetrics(dpi);
+ internal long LastTick {get;private set;}
+ long remaining;
+ internal void TickPrompt(long now,bool hovering){
+  if(!Card.Prompt)return;
+  if(!hovering)remaining-=now-LastTick;
+  LastTick=now;
+  if(remaining<=0)Dismiss();
+ }
+ internal void Changed(string channel,string active,Action save){
+  Dismiss();
+  Card.ChangedTitle=channel+" settings changed";
+  Card.ChangedDetail=$"Click Save Profile to update \"{active}\" or save new";
+  Card.Choice=accepted=>{Dismiss();if(accepted)save();};
+  foreach(Control c in Card.Controls)c.Visible=false;
+  Card.Busy=Card.Warning=false;
+  Card.Restart();
+  ApplyDpiMetrics(Card.PreviewDpi??Card.DeviceDpi);
+  remaining=14000;LastTick=Environment.TickCount64;
+  if(offscreen){rendered=true;return;}
+  Card.Present();
+  timer.Interval=100;timer.Start();
+ }
  public void Show(string text,string line,bool busy=false,bool warning=false){
+  if(Card.Prompt)Dismiss();
   bool changed=title.Text!=text||detail.Text!=line;
   if(title.Text!=text)title.Text=text;
   if(detail.Text!=line)detail.Text=line;
@@ -196,6 +261,11 @@ internal sealed class Toast : IDisposable {
  public void Dismiss(){
   timer.Stop();rendered=false;
   if(Card.Visible)Card.Hide();
+  if(Card.Prompt){
+   Card.Choice=null;Card.Cursor=Cursors.Default;
+   foreach(Control c in Card.Controls)c.Visible=true;
+   ApplyDpiMetrics(Card.PreviewDpi??Card.DeviceDpi);
+  }
  }
  public void Dispose(){
   timer.Stop();Card.Dispose();timer.Dispose();

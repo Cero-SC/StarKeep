@@ -7,10 +7,10 @@
     <SelfContained>false</SelfContained>
     <PublishReadyToRun>true</PublishReadyToRun>
     <AssemblyName>SCSettingsKeeper</AssemblyName>
-    <Version>3.4.0</Version>
-    <FileVersion>3.4.0.0</FileVersion>
-    <AssemblyVersion>3.4.0.0</AssemblyVersion>
-    <InformationalVersion>3.4.0</InformationalVersion>
+    <Version>3.5.0</Version>
+    <FileVersion>3.5.0.0</FileVersion>
+    <AssemblyVersion>3.5.0.0</AssemblyVersion>
+    <InformationalVersion>3.5.0</InformationalVersion>
     <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
     <ApplicationIcon>../Interface/Keeper.ico</ApplicationIcon>
     <ImplicitUsings>enable</ImplicitUsings>

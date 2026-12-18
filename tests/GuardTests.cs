@@ -157,7 +157,7 @@ partial class Tests {
  }
 
  static void HubPreviews(Layout l,KeeperPads.Device[] twins,string tmp){
-  string folder=Directory.CreateDirectory(Path.Combine("renders","v340")).FullName;
+  string folder=Directory.CreateDirectory(Path.Combine("renders","v350")).FullName;
   KeeperPads.Device[] current=[twins[0],twins[2],new(){name="Auxiliary throttle",instance=Guid.NewGuid(),product=Guid.NewGuid()}];
   var slots=ControllerHubDialog.ListSlots(Devices.Registered(l),current);
   Check(slots.Select(x=>x.Status).SequenceEqual(new[]{"Connected","Missing","Order Shifted","Unregistered"}),"live hub statuses");
@@ -167,7 +167,7 @@ partial class Tests {
   dashboard.Navigate(0);dashboard.Armed=true;dashboard.AutoFix=true;
   dashboard.ChannelFolder=@"D:\Games\Roberts Space Industries\StarCitizen\LIVE";
   dashboard.PadText=string.Join(Environment.NewLine,slots.Take(3).Select(s=>$"{s.SlotName}   {s.Label??s.Name}   /   {s.Status}"));
-  dashboard.Summary="2 of 3 connected";dashboard.Locked=true;dashboard.HasPrevious=true;
+  dashboard.CanTransfer=true;dashboard.Summary="2 of 3 connected";dashboard.Locked=true;dashboard.HasPrevious=true;
   using var popup=new Toast(true,96);
   popup.Show("LIVE bindings locked","1 controller missing · protected from reset",false,true);
   Styles(hub,0);_=hub.Handle;_=dashboard.Handle;_=popup.Card.Handle;

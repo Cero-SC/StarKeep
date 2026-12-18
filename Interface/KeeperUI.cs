@@ -4,6 +4,7 @@ using System.Runtime.InteropServices;
 public sealed class KeeperDashboard : Form {
  public event EventHandler InventoryChanged;
  public event Action<string> Command;
+ public bool NotifyChanges=true,CanTransfer;
  public bool GuardEnabled=true,LockOnMismatch=true,Locked,HasPrevious,Repairing;
  public bool Armed,InGame,LauncherOpen,Waiting,AutoFix,Cloud,WindowsWatch,Pending,CopyProblem;
  public string Status="",Summary="",Info="",PadText="",CloudText="",Folder="",Saved="",Channel="LIVE",ActiveProfile="Base Profile",Issue="";
@@ -536,14 +537,14 @@ public sealed class KeeperDashboard : Form {
   return name.Length==0?Path.GetPathRoot(path)??path:name;
  }
  Grid Settings(){
-  var panel=Table([1],[-38,1,1,1,1,1,-46,-34,-46,-38],true);
+  var panel=Table([1],[-38,1,1,1,1,1,1,-46,-38,-46,-38],true);
   panel.Put(Caption("Settings",20));
   void Toggle(int row,string text,string id,Func<bool> value){
    var c=new CheckBox{Name="chk"+char.ToUpperInvariant(id[0])+id[1..],Text=text,Checked=value(),AutoCheck=false,Font=Face(15),
     Dock=DockStyle.Fill,BackColor=Ink(0x081524),UseMnemonic=false};
    bindings.Add(()=>{
     if(c.Checked!=value())c.Checked=value();
-    Enable(c,(!InGame&&!Repairing||id=="windows")&&(id is not ("auto" or "lock")||GuardEnabled));
+    Enable(c,(!InGame&&!Repairing||id is "windows" or "notify")&&(id is not ("auto" or "lock")||GuardEnabled));
    });
    c.Click+=(_,_)=>Command?.Invoke(id);panel.Put(c,0,row);
   }
@@ -552,14 +553,19 @@ public sealed class KeeperDashboard : Form {
   Toggle(3,"    Lock Bindings on Mismatch","lock",()=>LockOnMismatch);
   Toggle(4,"Watch launches & controllers","watch",()=>Armed);
   Toggle(5,"Extra process check (2s)","windows",()=>WindowsWatch);
+  Toggle(6,"Profile change notifications","notify",()=>NotifyChanges);
   var tools=Table([29,31,40],[1]);tools.Margin=new Padding(0,S(4),0,S(4));
   var unlock=ActionButton("Unlock Bindings","unlock");
   var previous=ActionButton("Restore Previous Binds","previous");
   tools.Put(ActionButton("Controller Hub","hub"));tools.Put(unlock,1);tools.Put(previous,2);
   bindings.Add(()=>{Enable(previous,HasPrevious&&!InGame&&!Pending&&!Repairing);Enable(unlock,Locked&&!Repairing);});
-  panel.Put(tools,0,6);
+  panel.Put(tools,0,7);
+  var delivery=Table([1,-174],[1]);
+  var transfer=ActionButton("Transfer Settings","transfer");
+  delivery.Put(transfer,1);
+  bindings.Add(()=>Enable(transfer,CanTransfer&&!InGame&&!Pending&&!Repairing));
   var path=Caption(Cloud?"Cloud sync · "+FolderLabel(Folder):"Cloud sync · Off",14,Muted);
-  bindings.Add(()=>{SetText(path,Cloud?"Cloud sync · "+FolderLabel(Folder):"Cloud sync · Off");Hint(path,Folder);});panel.Put(path,0,7);
+  bindings.Add(()=>{SetText(path,Cloud?"Cloud sync · "+FolderLabel(Folder):"Cloud sync · Off");Hint(path,Folder);});delivery.Put(path);panel.Put(delivery,0,8);
   var actions=Table([1,1,1,1],[1]);
   actions.Put(ActionButton("Cloud Folder","cloud"));
   var off=ActionButton("Disable Sync","off",Cloud);actions.Put(off,1);
@@ -581,8 +587,8 @@ public sealed class KeeperDashboard : Form {
    var root=string.IsNullOrWhiteSpace(ChannelFolder)?"":Path.GetDirectoryName(Path.TrimEndingDirectorySeparator(ChannelFolder))??ChannelFolder;
    SetText(libraryPath,root);Hint(libraryPath,root);
   });
-  panel.Put(location,0,8);
-  panel.Put(actions,0,9);return panel;
+  panel.Put(location,0,9);
+  panel.Put(actions,0,10);return panel;
  }
  Grid Backups(){
   var panel=Table([1],[-38,-30,1,-40],true);

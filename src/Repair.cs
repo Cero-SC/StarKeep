@@ -48,6 +48,7 @@ internal sealed class Session : IDisposable {
  readonly SafeProcessHandle handle;
  public int ControllerCount,RepairMilliseconds,InstalledChannels;
  public string LockReason;
+ public byte[] OriginalBindings;
  public string LastRepairSummary {get;set;}
  Session(Layout paths,Process p,string ch,string exe){
   l=paths;Pid=p.Id;Started=p.StartTime.ToUniversalTime();Channel=ch;Exe=exe;
@@ -180,6 +181,7 @@ internal sealed class Repair : IDisposable {
   using var snapshot=new ControllerSnapshot(l);
   var pads=snapshot.Pads;game.ControllerCount=pads.Rows.Length;var path=Path.Combine(l.Root(game.Channel),"Game.log");
   using var repair=new Repair(l,game.Channel,pads);
+  game.OriginalBindings=repair.states[0].Original;
   game.InstalledChannels=repair.states.Count;
   snapshot.Verify(preparing:true);
   var reader=new IncrementalLogReader(path,game.Started);

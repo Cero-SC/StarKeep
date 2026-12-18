@@ -115,7 +115,14 @@ internal sealed class SaveProfileDialog:ProfileDialog {
   }
   FinishLayout();
   ActiveControl=name;
-  Shown+=(_,_)=>name.SelectAll();
+  Shown+=(_,_)=>{
+   if(changed.HasValue&&Owner==null){
+    BringToFront();
+    Activate();
+    name.Focus();
+   }
+   name.SelectAll();
+  };
  }
 }
 
@@ -172,7 +179,7 @@ internal sealed class LoadProfileDialog:ProfileDialog {
     row.name.Text=p.Stamp.Name;tips.SetToolTip(row.name,p.Stamp.Name);
     row.channel.Text=p.Stamp.Channel;
     row.time.Text=p.Stamp.Utc.ToLocalTime().ToString("yyyy-MM-dd   HH:mm:ss");
-    row.badge.Text=p.Active?"Active":"";
+    row.badge.Text=p.Active?"Active":p.Stamp.Safety?"Safety":"";
     row.badge.BackColor=p.Active?Color.FromArgb(19,62,65):BackColor;
    }
    if(load.Enabled)Choose(page*PageSize);
@@ -185,4 +192,29 @@ internal sealed class LoadProfileDialog:ProfileDialog {
   if(items.Length>0){Choose(start);ActiveControl=rows[start%PageSize].name;}
  }
  protected override void Dispose(bool disposing){if(disposing)tips.Dispose();base.Dispose(disposing);}
+}
+internal sealed class TransferDialog:ProfileDialog {
+ internal Store.TransferPlan Plan {get;private set;}
+ internal TransferDialog(Store.TransferPlan initial,Func<string,Store.TransferPlan> plan,int? dpi=null)
+  :base("Transfer Settings",560,330,dpi){
+  var direction=Line("",28,68,300,19,Accent);
+  var swap=ActionButton("Reverse",396,64,136);
+  var detail=Line("",28,124,504);
+  Line("The target’s previous settings will be saved as Autosave.",28,158,504);
+  var warning=Line("",28,198,504);
+  CancelButton=ActionButton("Cancel",218,262,128,DialogResult.Cancel);
+  var apply=ActionButton("Transfer Settings",358,262,174,DialogResult.OK);
+  void Display(Store.TransferPlan p){
+   Plan=p;direction.Text=p.Source+"   →   "+p.Target;
+   detail.Text=$"Copy {p.Source} settings and bindings to {p.Target}. Shared graphics stay unchanged.";
+   warning.ForeColor=p.Mismatch?Color.Gold:Color.Aquamarine;
+   warning.Text=p.Mismatch?"Controller slots or IDs differ. Check bindings before flying.":"Controller slots and IDs match.";
+   apply.Enabled=true;
+  }
+  swap.Click+=(_,_)=>{
+   try{Display(plan(Plan.Target));}
+   catch(Exception){apply.Enabled=false;warning.ForeColor=Color.Gold;warning.Text="Settings unavailable. Close the game and reopen this dialog.";}
+  };
+  Display(initial);FinishLayout();
+ }
 }

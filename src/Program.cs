@@ -162,6 +162,7 @@ internal sealed class KeeperApp:ApplicationContext {
  }
  void Refresh(){
   Poll();
+  dash.NotifyChanges=l.NotifyChanges;dash.CanTransfer=!monitoring&&l.BothInstalled;
   dash.Pending=File.Exists(l.Journal);
   dash.Locked=File.Exists(l.Locks);dash.Repairing=repairing;
   try{dash.HasPrevious=BindHistory.Previous(l)!=null;}catch(Exception){dash.HasPrevious=false;}
@@ -216,11 +217,12 @@ internal sealed class KeeperApp:ApplicationContext {
   }catch(Exception e){dash.Issue="Launch check failed";dash.Info=dash.Status=e.Message;if(fromLog)retry.Start();Refresh();}
   finally{probing=false;}
  }
- void Copy(string channel=null){
+ void Copy(string channel=null,bool silent=false){
   if(cloud.Length==0){dash.CloudText="Off";return;}
   bool copying=false;
   try{
    store.Copy(cloud,()=>{
+    if(silent)return;
     copying=true;
     toast.Show(channel==null?"Syncing":$"Syncing {channel} settings…","Copying the verified ZIP to your folder",true);
    });
@@ -228,15 +230,36 @@ internal sealed class KeeperApp:ApplicationContext {
   }catch{dash.CloudText="Copy pending · local ZIP safe";}
   finally{if(copying)toast.Dismiss();}
  }
- internal static Snapshot SaveSample(Store store,Snapshot state,bool exiting,out bool saved){
-  saved=store.Save(state);
-  return exiting&&saved?state:null;
+ internal static string PreserveLaunch(Layout layout,Store store,Snapshot launch,string channel,byte[] original,bool repaired){
+  if(original!=null)launch.Files[channel+"/USER/Client/0/Profiles/default/actionmaps.xml"]=original;
+  if(!launch.Ready(channel))return null;
+  if(!File.Exists(layout.Journal)&&store.SaveLaunch(launch,channel))layout.Log("Launch backup verified · "+channel);
+  // Only the backup should contain the original slot order.
+  var baseline=repaired?store.Read(channel):launch;
+  return baseline.Ready(channel)?baseline.Signature:null;
  }
- void OfferProfile(Snapshot snapshot,string channel,int changed){
+ internal static Snapshot SaveSample(Store store,Snapshot state,bool exiting,out bool saved,string channel=null,string baseline=null){
+  saved=store.Save(state);
+  if(!exiting)return null;
+  bool changed=baseline==null?saved:baseline!=state.Scope(channel).Signature;
+  return changed?state:null;
+ }
+ internal static void NotifyExit(Layout layout,Toast banner,string channel,string active,int changes,Action<SaveProfileDialog> show){
+  if(changes<=0||!layout.NotifyChanges)return;
+  banner.Changed(channel,active,()=>{
+   using var dialog=new SaveProfileDialog(channel,_=>active,changes);
+   show(dialog);
+  });
+ }
+ void OfferProfile(){
+  using var dialog=new SaveProfileDialog(dash.Channel,store.Active);
+  ShowSave(dialog,null);
+ }
+ void ShowSave(SaveProfileDialog dialog,Snapshot snapshot){
   toast.Dismiss();
   try{
-   using var dialog=new SaveProfileDialog(channel,store.Active,snapshot==null?null:changed){Icon=appIcon};
-   if(dialog.ShowDialog(dash.Visible?dash:null)!=DialogResult.OK||closing)return;
+   dialog.Icon=appIcon;
+   if(dialog.ShowDialog(snapshot==null&&dash.Visible?dash:null)!=DialogResult.OK||closing)return;
    Check(!repairing&&!File.Exists(l.Journal),"Wait for startup or recovery to finish.");
    store.SaveNamed(snapshot??store.Read(),dialog.ProfileName,dialog.Channel);
    if(!monitoring)dash.Channel=dialog.Channel;
@@ -273,8 +296,10 @@ internal sealed class KeeperApp:ApplicationContext {
    string channel=game.Channel;
    dash.Status="Checking profile";toast.Show($"Importing {channel} keybinds…","Verifying controller order and settings",true);dash.Render();
    string result;
+   var repairTask=Task.Run(()=>Repair.Run(l,game,ct),ct);
+   var capture=Task.Run(()=>store.Read(channel),ct);
    try{
-    result=await Task.Run(()=>Repair.Run(l,game,ct),ct);
+    result=await repairTask;
    }catch(Exception e){result=e.GetBaseException().Message;l.Log("Repair skipped: "+result);}
    if(closing)return;
    repairing=false;
@@ -291,6 +316,12 @@ internal sealed class KeeperApp:ApplicationContext {
     toast.Show($"{channel} keybinds check",result,false,true);
    }
    Refresh();
+   string baseline=null;
+   try{
+    var launch=await capture;
+    if(closing)return;
+    baseline=PreserveLaunch(l,store,launch,channel,game.OriginalBindings,game.LastRepairSummary!=null);
+   }catch(Exception e){l.Log("Launch backup unavailable: "+e.Message);}
    var stable=new Stability();bool started=false,exiting=false;long endBy=0;
    while(!ct.IsCancellationRequested){
     bool live=Session.Any();
@@ -298,21 +329,20 @@ internal sealed class KeeperApp:ApplicationContext {
     if(!live&&!exiting){
      ReleaseIdle("game exit");
      exiting=true;stable.Reset();endBy=Environment.TickCount64+45000;
-     toast.Show($"Backing up {channel} settings…","Game closed · waiting for files to settle",true);
+     toast.Dismiss();
     }
     try{
      if(File.Exists(l.Journal))throw new IOException("Repair recovery required");
      var state=store.Read();
      if(stable.Accept(state,game.Channel,exiting?3:2)){
       if(exiting && Session.Any())throw new IOException("New game session");
-      offer=SaveSample(store,state,exiting,out bool saved);Copy(channel);dash.Status=saved?"Profile saved":"Profile up to date";
+      var scoped=state.Scope(channel);
+      baseline??=scoped.Signature;
+      offer=SaveSample(store,state,exiting,out bool saved,channel,baseline);
+      Copy(channel,true);dash.Status=saved?"Profile saved":"Profile up to date";
       if(exiting){
        l.Log("Exit "+game.Pid+" "+dash.Status+" "+Path.GetFileName(store.Latest));
-       changed=store.LastChangeCount;exitZip=store.Latest;
-       if(saved){
-        var note=cloud.Length==0?"":dash.CloudText.StartsWith("Copy pending")?" · Copy pending":" · Copied to folder";
-        toast.Show($"{channel} settings backed up",$"{changed} file{(changed==1?"":"s")} saved{note}");
-       }else toast.Show($"{channel} settings up to date",cloud.Length==0?"Verified local backup is current":dash.CloudText);
+       changed=Store.Changes(baseline,scoped.Signature);exitZip=store.Latest;
        break;
       }
       if(!started){
@@ -343,9 +373,10 @@ internal sealed class KeeperApp:ApplicationContext {
   }
   if(offer!=null&&!closing){
    try{
-    await Task.Delay(2200,ct);
     if(!closing&&!monitoring&&!Session.Any()&&exitZip!=null&&store.Latest==exitZip)
-     OfferProfile(offer,game.Channel,changed);
+     NotifyExit(l,toast,game.Channel,store.Active(game.Channel),changed,dialog=>{
+      if(!closing&&!monitoring&&!Session.Any()&&store.Latest==exitZip)ShowSave(dialog,offer);
+     });
    }catch(OperationCanceledException){}catch(Exception ex){l.Log("Exit prompt skipped: "+ex.Message);}
   }
  }
@@ -422,7 +453,7 @@ internal sealed class KeeperApp:ApplicationContext {
      dash.LauncherOpen=true;dash.Waiting=true;dash.Status="Waiting for Star Citizen";break;
     case "save":case "newsave":
      Check(!repairing&&!File.Exists(l.Journal),"Wait for startup or recovery to finish.");
-     OfferProfile(null,dash.Channel,0);break;
+     OfferProfile();break;
     case "load":LoadProfile();break;
     case "browse":case "restore":
      using(var dlg=new OpenFileDialog{InitialDirectory=l.Backups,Filter="Settings backup|*.zip"})if(dlg.ShowDialog(dash)==DialogResult.OK)Restore(dlg.FileName);break;
@@ -435,6 +466,19 @@ internal sealed class KeeperApp:ApplicationContext {
      Text(l.Master,"on");
      if(dash.AutoFix)Text(l.Pause,"paused");else File.Delete(l.Pause);
      dash.AutoFix=!File.Exists(l.Pause);Inventory();break;
+    case "notify":
+     if(l.NotifyChanges){Text(l.NoNotify,"off");if(toast.Card.Prompt)toast.Dismiss();}
+     else File.Delete(l.NoNotify);
+     break;
+    case "transfer":{
+     void Idle(){Session.Idle();Check(!closing&&!monitoring&&!repairing&&!dash.InGame,"Close the game before transferring settings.");}
+     Store.TransferPlan Plan(string from)=>store.PlanTransfer(from,Idle);
+     using var dialog=new TransferDialog(Plan(dash.Channel),Plan){Icon=appIcon};
+     if(dialog.ShowDialog(dash)!=DialogResult.OK)break;
+     store.Transfer(dialog.Plan,Idle);Copy();Inventory();
+     toast.Show("Settings transferred",dialog.Plan.Source+" → "+dialog.Plan.Target+" · Autosave verified");
+     break;
+    }
     case "windows":
      if(dash.WindowsWatch)File.Delete(l.Signal);else Text(l.Signal,"enabled");
      dash.WindowsWatch=File.Exists(l.Signal);Watch();break;

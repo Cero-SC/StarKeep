@@ -3,7 +3,7 @@ using System.Text.Json;
 using System.Text.RegularExpressions;
 using static Safe;
 
-internal sealed record ProfileStamp(string Name,string Channel,DateTime Utc,string Sha256);
+internal sealed record ProfileStamp(string Name,string Channel,DateTime Utc,string Sha256,bool Safety=false);
 internal sealed record NamedProfile(ProfileStamp Stamp,string FilePath,string ZipHash,bool Active);
 
 internal sealed partial class Store {
@@ -29,11 +29,16 @@ internal sealed partial class Store {
  static string PayloadHash(Snapshot state)=>Hash(Encoding.UTF8.GetBytes(state.Signature));
  static ProfileStamp ValidateStamp(string file,string comment,Snapshot state){
   var filename=Path.GetFileName(file);
-  if(!filename.StartsWith("SC-Named-",StringComparison.OrdinalIgnoreCase)&&string.IsNullOrEmpty(comment))return null;
+  if(!filename.StartsWith("SC-Safety-")&&!filename.StartsWith("SC-Named-",StringComparison.OrdinalIgnoreCase)&&string.IsNullOrEmpty(comment))return null;
   var stamp=JsonSerializer.Deserialize<ProfileStamp>(comment);
   Check(stamp!=null&&stamp.Channel is "LIVE" or "PTU"&&state.Ready(stamp.Channel)
    &&!string.IsNullOrEmpty(stamp.Name)&&stamp.Name==ProfileName(stamp.Name)
    &&stamp.Utc.Kind==DateTimeKind.Utc&&stamp.Sha256==PayloadHash(state),"Invalid named profile or SHA-256 mismatch");
+  if(stamp.Safety){
+   var slot=$"SC-Safety-{stamp.Channel}--{stamp.Name}.zip";
+   Check(stamp.Name is "Backup before install" or "Autosave"&&(filename==slot||filename==slot+".tmp"),"Invalid rolling profile");
+   return stamp;
+  }
   var date=stamp.Utc.ToString("yyyyMMdd-HHmmss-fff",System.Globalization.CultureInfo.InvariantCulture);
   Check(Regex.IsMatch(filename,@"^SC-Named-"+date+@"-[a-f0-9]{8}--"+stamp.Channel+"--"+Regex.Escape(stamp.Name)+@"\.zip(?:\.tmp)?\z"),"Profile metadata mismatch");
   return stamp;
@@ -43,7 +48,7 @@ internal sealed partial class Store {
   var items=new List<NamedProfile>();
   foreach(var f in History()){
    bool legacy=Regex.IsMatch(f.Name,@"^SC-Profiles-\d{8}-\d{6}-\d{3}-[a-f0-9]{8}--.+\.zip$");
-   if(!legacy&&!f.Name.StartsWith("SC-Named-"))continue;
+   if(!legacy&&!f.Name.StartsWith("SC-Named-")&&!f.Name.StartsWith("SC-Safety-"))continue;
    try{
     Plain(f.FullName);
     using var locked=f.OpenRead();
@@ -51,7 +56,7 @@ internal sealed partial class Store {
     var hash=Digest(f.FullName);
     void Add(ProfileStamp s){
      var active=s.Channel=="LIVE"?names.LIVE:names.PTU;
-     items.Add(new(s,f.FullName,hash,string.Equals(active,s.Name,StringComparison.OrdinalIgnoreCase)));
+     items.Add(new(s,f.FullName,hash,!s.Safety&&string.Equals(active,s.Name,StringComparison.OrdinalIgnoreCase)));
     }
     if(stamp!=null)Add(stamp);
     // 3.1.1 recorded no channel. Offer each complete channel independently.
@@ -63,7 +68,7 @@ internal sealed partial class Store {
     }
    }catch(Exception e){l.Log("Skipped profile "+f.Name+": "+e.Message);}
   }
-  return items.OrderByDescending(p=>p.Stamp.Utc).DistinctBy(p=>p.Stamp.Channel+"/"+p.Stamp.Name,StringComparer.OrdinalIgnoreCase).ToArray();
+  return items.OrderByDescending(p=>p.Stamp.Utc).DistinctBy(p=>p.Stamp.Safety+"/"+p.Stamp.Channel+"/"+p.Stamp.Name,StringComparer.OrdinalIgnoreCase).ToArray();
  }
  public void LoadNamed(NamedProfile item,Action idle){
   void Guard(){idle();Check(!File.Exists(l.Journal),"Resolve pending recovery first");}
@@ -76,12 +81,37 @@ internal sealed partial class Store {
   var all=Open(item.FilePath,out var stamp);
   Check((stamp==selected||stamp==null&&DescribeBackup(new(item.FilePath))==selected.Name)
    &&PayloadHash(all)==selected.Sha256&&all.Ready(selected.Channel),"Invalid selected profile");
-  var scoped=new Snapshot();
-  foreach(var entry in all.Files)
-   if(entry.Key.StartsWith(selected.Channel+"/")||entry.Key.StartsWith("Graphics/"))
-    scoped.Files.Add(entry.Key,entry.Value);
-  RestoreSnapshot(scoped,Guard,true);
+  locked.Dispose(); // The chosen slot can itself be rotated, after verification in memory.
+  RestoreSnapshot(all.Scope(selected.Channel),Guard,true,selected.Channel,"Backup before install");
   Guard();
-  Activate(selected.Channel,selected.Name);
+  if(!selected.Safety)Activate(selected.Channel,selected.Name);
+ }
+ void SaveSafety(Snapshot before,string channel,string name){
+  var scoped=before.Scope(channel);
+  Check(scoped.Ready(channel),"Cannot protect incomplete "+channel+" settings");
+  SaveZip(scoped,true,"",new(name,channel,DateTime.UtcNow,PayloadHash(scoped),true));
+ }
+ internal sealed record TransferPlan(string Source,string Target,bool Mismatch,string Signature);
+ internal TransferPlan PlanTransfer(string source,Action idle){
+  idle();l.Root(source);
+  Check(l.BothInstalled&&!File.Exists(l.Journal),"Install both channels and resolve recovery first.");
+  string target=source=="LIVE"?"PTU":"LIVE";
+  var all=Read();
+  Check(all.Ready(source)&&all.Ready(target),"Both channels need initialized settings.");
+  string[] Order(string ch)=>Bindings.Order(all.Files[ch+"/USER/Client/0/Profiles/default/actionmaps.xml"]);
+  return new(source,target,!Order(source).SequenceEqual(Order(target)),all.Signature);
+ }
+ internal void Transfer(TransferPlan plan,Action idle){
+  void Guard(){
+   idle();Check(l.BothInstalled&&!File.Exists(l.Journal),"Both channels must be installed and recovery complete.");
+  }
+  Guard();
+  Check(PlanTransfer(plan.Source,idle)==plan,"Settings changed. Reopen Transfer Settings.");
+  var current=Read();
+  Check(current.Signature==plan.Signature,"Settings changed. Reopen Transfer Settings.");
+  var source=current.Scope(plan.Source,false);
+  var mapped=new Snapshot();
+  foreach(var (key,bytes) in source.Files)mapped.Files.Add(plan.Target+key[plan.Source.Length..],bytes);
+  RestoreSnapshot(mapped,Guard,true,plan.Target,"Autosave",plan.Signature);
  }
 }

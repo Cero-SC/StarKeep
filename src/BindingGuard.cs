@@ -73,7 +73,23 @@ internal static class BindingGuard {
     }
     l.Log("Binding Guard locked "+entry.Channel+" · "+reason);
    }
+   try{Prune(l);}catch(Exception e){l.Log("Guard retention deferred: "+e.Message);}
    return items.Count;
+  }
+ }
+ internal static void Prune(Layout l){
+  var root=Path.Combine(l.Backups,"BindingGuard");
+  Plain(root);if(!Directory.Exists(root))return;
+  var active=Owned(l).Select(x=>Path.GetDirectoryName(x.SnapshotPath)).ToHashSet(StringComparer.OrdinalIgnoreCase);
+  var folders=Directory.GetDirectories(root).Where(f=>System.Text.RegularExpressions.Regex.IsMatch(
+   Path.GetFileName(f),@"^\d{8}-\d{9}-[a-f0-9]{32}$")).OrderDescending(StringComparer.Ordinal);
+  foreach(var folder in folders.Skip(10)){
+   if(active.Contains(folder))continue;
+   Plain(folder);
+   var files=Directory.GetFileSystemEntries(folder);
+   if(files.Any(f=>Path.GetFileName(f) is not ("LIVE.xml" or "PTU.xml")))continue;
+   foreach(var file in files){Plain(file);File.Delete(file);}
+   Directory.Delete(folder);
   }
  }
  internal static int Unlock(Layout l,string why){
@@ -97,6 +113,7 @@ internal static class BindingGuard {
      ? $"Binding Guard removed stale {entry.Channel} lock · channel or file no longer present · {why}"
      : $"Binding Guard released {entry.Channel} · {why}");
    }
+   if(count>0)try{Prune(l);}catch(Exception e){l.Log("Guard retention deferred: "+e.Message);}
    return count;
   }
  }

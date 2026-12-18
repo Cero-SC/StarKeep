@@ -120,6 +120,11 @@ partial class Tests {
    Check(libraryPath.AutoEllipsis&&libraryPath.Text==root&&tips.GetToolTip(libraryPath)==root,"library path and tooltip");
   }
   Click("chkAuto","auto");Click("chkGuard","guard");Click("chkWindows","windows");
+  Click("chkNotify","notify");
+  var transfer=controls.Single(c=>c.Name=="transfer");
+  dash.Pending=false;dash.CanTransfer=true;dash.Render();Check(transfer.Enabled,"transfer disabled");
+  Click("transfer","transfer");dash.InGame=true;dash.Render();Check(!transfer.Enabled,"transfer during game");
+  dash.InGame=false;dash.CanTransfer=false;dash.Pending=true;dash.Render();
   Click("chkLock","lock");Click("chkWatch","watch");
   foreach(var id in new[]{"hub","previous","unlock"}){Click(id,id);Click(id,id,index:1);}
   dash.GuardEnabled=false;dash.Render();
@@ -177,7 +182,7 @@ partial class Tests {
    Check(error==null?proc.ExitCode==0:proc.ExitCode==1&&diagnostic.Contains(error),"sandbox installer "+remove+" "+diagnostic);
   }
   Execute(false,"Missing directory for --install-dir",true);
-  using var portable=ZipFile.OpenRead(Path.Combine(Path.GetDirectoryName(exe),"..","SCSettingsKeeper-3.4.0-portable.zip"));
+  using var portable=ZipFile.OpenRead(Path.Combine(Path.GetDirectoryName(exe),"..","SCSettingsKeeper-3.5.0-portable.zip"));
   Check(portable.Entries.Count==4,"portable payload");
   var conflict=Path.Combine(sandbox,portable.Entries.Last().FullName);
   Text(conflict,"existing content");
