@@ -141,7 +141,7 @@ partial class Tests {
   Check(tested.SetEquals(controls),"untested control");
   Check(app.MenuCommands.Single(i=>i.Name=="open").Text=="Open StarKeep"&&
    app.MenuCommands.Single(i=>i.Name=="quit").Text=="Exit StarKeep","StarKeep tray commands");
-  Check(((NotifyIcon)typeof(KeeperApp).GetField("tray",BindingFlags.NonPublic|BindingFlags.Instance).GetValue(app)).Text=="StarKeep 3.7.2","tray brand");
+  Check(((NotifyIcon)typeof(KeeperApp).GetField("tray",BindingFlags.NonPublic|BindingFlags.Instance).GetValue(app)).Text=="StarKeep 3.7.3","tray brand");
   Console.WriteLine("PASS StarKeep tray labels and tooltip");
   var commands="open play watch guard lock hub previous unlock refresh windows auto save load folder restore library recovery exports cloud off update-check quit".Split(' ');
   Check(commands.Order().SequenceEqual(app.MenuCommands.Select(i=>i.Name).Order()),"tray command coverage");
@@ -196,8 +196,8 @@ partial class Tests {
    Check(error==null?proc.ExitCode==0:proc.ExitCode==1&&diagnostic.Contains(error),"sandbox installer "+remove+" "+diagnostic);
   }
   Execute(false,"Missing directory for --install-dir",true);
-  using var portable=ZipFile.OpenRead(Path.Combine(Path.GetDirectoryName(exe),"..","StarKeep-3.7.2-portable.zip"));
-  Check(FileVersionInfo.GetVersionInfo(exe).ProductVersion=="3.7.2"&&portable.Entries.Count==4&&
+  using var portable=ZipFile.OpenRead(Path.Combine(Path.GetDirectoryName(exe),"..","StarKeep-3.7.3-portable.zip"));
+  Check(FileVersionInfo.GetVersionInfo(exe).ProductVersion=="3.7.3"&&portable.Entries.Count==4&&
    portable.GetEntry("StarKeep.exe")!=null&&portable.GetEntry("SCSettingsKeeper.exe")==null,"StarKeep installer and portable payload");
   var conflict=Path.Combine(sandbox,portable.Entries.Last().FullName);
   Text(conflict,"existing content");
@@ -208,6 +208,17 @@ partial class Tests {
   foreach(string pid in new[]{"","0","-1","invalid","2147483648"})Execute(false,"positive PID",pid:pid);
   Execute(false,pid:exitedPid.ToString());
   Console.WriteLine("PASS quiet sandbox install with exited PID and refusal of 5 invalid or missing wait PIDs");
+  Execute(true);
+  sandbox=Path.Combine(tmp,"live PID sandbox");
+  var sleeper=new ProcessStartInfo("powershell.exe","-NoProfile -NonInteractive -Command Start-Sleep -Milliseconds 1100"){
+   UseShellExecute=false,CreateNoWindow=true,WorkingDirectory=tmp};
+  using(var child=Process.Start(sleeper)){
+   Check(!child.HasExited,"PID fixture already exited");
+   Execute(false,pid:child.Id.ToString());
+   Check(child.HasExited&&Directory.GetCreationTimeUtc(sandbox)>=child.ExitTime.ToUniversalTime(),
+    "Setup applied files before child exited");
+  }
+  Console.WriteLine("PASS quiet Setup waits for a live PID before applying files without launch");
   foreach(var entry in portable.Entries){
    using var stream=entry.Open();
    Check(Digest(Path.Combine(sandbox,entry.FullName))==Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(stream)),"installed file "+entry.Name);

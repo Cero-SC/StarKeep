@@ -6,22 +6,28 @@ using System.Text.RegularExpressions;
 using System.Xml;
 
 internal sealed record Layout(string Home,string Base,string Graphics) {
- public static Layout Installed() {
+ public static Layout Installed(bool migrate=true) {
   var app=Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
   string home=Path.Combine(app,"StarKeep");
-  MigrateLegacyData(Path.Combine(app,"SC Settings Keeper"),home);
+  if(migrate)MigrateLegacyData(Path.Combine(app,"SC Settings Keeper"),home);
   return new(home,Discovery.AutoLibrary(home),Path.Combine(app,"Star Citizen"));
  }
  internal static void MigrateLegacyData(string legacyRoot,string targetRoot){
-  if(!Directory.Exists(legacyRoot)||File.Exists(Path.Combine(targetRoot,"controllers.json"))||
-     Directory.Exists(Path.Combine(targetRoot,"Backups")))return;
+  string marker=Path.Combine(targetRoot,"migration-v1.done");
+  if(File.Exists(marker)||!Directory.Exists(legacyRoot))return;
+  bool failed=false;
+  // Exists hides access errors. Only missing optional sources can be ignored.
+  static bool Present(string path){
+   try{_=File.GetAttributes(path);return true;}
+   catch(FileNotFoundException){return false;}catch(DirectoryNotFoundException){return false;}
+  }
   static bool Recoverable(Exception e)=>e is IOException or UnauthorizedAccessException or InvalidDataException;
   static bool Excluded(string name)=>name.StartsWith(".stage-",StringComparison.OrdinalIgnoreCase)||
-   Regex.IsMatch(name,@"^(?:Versions|Updates|Interface|Keeper\.ps1|README.*\.txt|startup-checks\.txt|pending-repair\.json|guard-locks\.json)$|\.(?:log|tmp|bak)$",
+   Regex.IsMatch(name,@"^(?:migration-v1\.done|Versions|Updates|Interface|Keeper\.ps1|README.*\.txt|startup-checks\.txt|pending-repair\.json|guard-locks\.json)$|\.(?:log|tmp|bak)$",
     RegexOptions.IgnoreCase|RegexOptions.CultureInvariant);
-  static void CopyOne(string source,string destination){
+  void CopyOne(string source,string destination){
    try{
-    if(File.Exists(destination)||!File.Exists(source))return;
+    if(File.Exists(destination)||!Present(source))return;
     Safe.Plain(source);Safe.Plain(destination);
     Directory.CreateDirectory(Path.GetDirectoryName(destination));
     using var input=new FileStream(source,FileMode.Open,FileAccess.Read,FileShare.ReadWrite);
@@ -30,12 +36,13 @@ internal sealed record Layout(string Home,string Base,string Graphics) {
     try{
      using(output){input.CopyTo(output);output.Flush(true);}
      File.Move(staging,destination,false);
+     if(!File.Exists(destination))failed=true;
     }finally{if(File.Exists(staging))File.Delete(staging);}
-   }catch(Exception e) when(Recoverable(e)){}
+   }catch(Exception e) when(Recoverable(e)){failed=true;}
   }
-  static void CopyTree(string source,string destination){
+  void CopyTree(string source,string destination){
    try{
-    if(!Directory.Exists(source))return;
+    if(!Present(source))return;
     Safe.Plain(source);Safe.Plain(destination);
     Directory.CreateDirectory(destination);
     foreach(var entry in Directory.EnumerateFileSystemEntries(source)){
@@ -45,7 +52,7 @@ internal sealed record Layout(string Home,string Base,string Graphics) {
      if(Directory.Exists(entry))CopyTree(entry,target);
      else CopyOne(entry,target);
     }
-   }catch(Exception e) when(Recoverable(e)){}
+   }catch(Exception e) when(Recoverable(e)){failed=true;}
   }
   var oldPath=Path.TrimEndingDirectorySeparator(Path.GetFullPath(legacyRoot))+Path.DirectorySeparatorChar;
   var newPath=Path.TrimEndingDirectorySeparator(Path.GetFullPath(targetRoot))+Path.DirectorySeparatorChar;
@@ -56,6 +63,10 @@ internal sealed record Layout(string Home,string Base,string Graphics) {
    CopyOne(Path.Combine(legacyRoot,name),Path.Combine(targetRoot,name));
   foreach(string name in new[]{"Backups","Adjusted controls"})
    CopyTree(Path.Combine(legacyRoot,name),Path.Combine(targetRoot,name));
+  if(failed)return;
+  try{
+   Safe.Write(marker,"1"u8.ToArray(),createOnly:true);
+  }catch(Exception e) when(Recoverable(e)){ /* Retry on the next normal start. */ }
  }
  public string LibraryFile=>Path.Combine(Home,"library-folder.txt");
  public string Backups=>Path.Combine(Home,"Backups");
@@ -115,13 +126,15 @@ internal static class Safe {
    File.Replace(source,destination,backup,ignoreMetadataErrors:true);
   else File.Replace(source,destination,backup);
  }
- public static void Write(string path,byte[] data,Action guard=null){
+ public static void Write(string path,byte[] data,Action guard=null,Action committed=null,bool createOnly=false){
   Plain(path);Directory.CreateDirectory(Path.GetDirectoryName(path));
   var tmp=path+"."+Guid.NewGuid().ToString("N")+".tmp";
   try{
    using(var f=new FileStream(tmp,FileMode.CreateNew,FileAccess.Write,FileShare.None)){f.Write(data);f.Flush(true);}
    Check(Digest(tmp)==Hash(data),"Staged file mismatch");Plain(path);guard?.Invoke();
-   if(File.Exists(path))Replace(tmp,path,null);else File.Move(tmp,path);
+   if(!createOnly&&File.Exists(path))Replace(tmp,path,null);else File.Move(tmp,path);
+   // The replacement has landed even if verification or cleanup subsequently fails.
+   committed?.Invoke();
    Check(Digest(path)==Hash(data),"Write verification failed");
   }finally{File.Delete(tmp);}
  }
@@ -328,7 +341,10 @@ internal sealed partial class Store {
   var plan=state.Files.Select(e=>(path:Target(e.Key),e.Key,e.Value)).Where(x=>!x.Key.StartsWith("Graphics/")||Directory.Exists(Path.GetDirectoryName(x.path))).ToArray();
   Safe.Check(plan.Length>0,"No matching settings");
   Safe.Check(!strict||plan.Length==state.Files.Count,"Missing graphics destination");
-  var before=Read();Guard();
+  var before=Read();
+  var originals=plan.Select(x=>before.Files.TryGetValue(x.Key,out var bytes)?bytes:
+   File.Exists(x.path)?Safe.Read(x.path):null).ToArray();
+  Guard();
   Safe.Check(expected==null||expected==before.Signature,"Settings changed. Reopen Transfer Settings.");
   Save(before);
   if(slot!=null){Guard();SaveSafety(before,channel,slot);}
@@ -338,16 +354,36 @@ internal sealed partial class Store {
    Guard();BindingGuard.PrepareForWrite(l);
   }
   using var capture=BindHistory.Capture(l,changes.ToDictionary(x=>x.Key.Split('/')[0].ToUpperInvariant(),x=>before.Files[x.Key]));
-  foreach(var entry in plan){
-   Safe.Write(entry.path,entry.Value,()=>{
-    Guard();var existed=before.Files.TryGetValue(entry.Key,out var old);
-    Safe.Check(File.Exists(entry.path)==existed && (!existed||Safe.Digest(entry.path)==Safe.Hash(old)),"Concurrent edit. Restore stopped. Previous ZIP retained.");
-   });
+  int written=0;
+  try{
+   foreach(var entry in plan){
+    var old=originals[written];
+    Safe.Write(entry.path,entry.Value,()=>{
+     Guard();
+     Safe.Check(File.Exists(entry.path)==(old!=null)&&(old==null||Safe.Digest(entry.path)==Safe.Hash(old)),
+      "Concurrent edit. Restore stopped. Previous ZIP retained.");
+    },()=>written++,createOnly:old==null);
+   }
+   Guard();
+   var after=Read();
+   Safe.Check(plan.All(x=>after.Files.TryGetValue(x.Key,out var data)&&Safe.Hash(data)==Safe.Hash(x.Value)),"Restore verification failed");
+   Guard();
+   Save(after);
+   capture?.Complete();
+  }catch(Exception error){
+   var issues=new List<string>();
+   while(written>0){
+    var entry=plan[--written];
+    var old=originals[written];
+    try{
+     void Unchanged()=>Safe.Check(Safe.Digest(entry.path)==Safe.Hash(entry.Value),"concurrent edit preserved");
+     Unchanged();
+     if(old==null)File.Delete(entry.path);
+     else if(!old.AsSpan().SequenceEqual(entry.Value))Safe.Write(entry.path,old,Unchanged);
+    }catch(Exception e){issues.Add(entry.Key+" ("+e.Message+")");}
+   }
+   if(issues.Count>0)throw new IOException(error.Message+" Rollback incomplete: "+string.Join(", ",issues),error);
+   throw;
   }
-  Guard();
-  var after=Read();
-  Safe.Check(plan.All(x=>after.Files.TryGetValue(x.Key,out var data)&&Safe.Hash(data)==Safe.Hash(x.Value)),"Restore verification failed");
-  capture?.Complete();
-  Save(after);
  }
 }

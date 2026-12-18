@@ -29,7 +29,7 @@ internal static class Program {
   Application.SetHighDpiMode(HighDpiMode.PerMonitorV2);
   ApplicationConfiguration.Initialize();
   if(args.Contains("--check")){
-   var layout=Layout.Installed();
+   var layout=Layout.Installed(migrate:false);
    try{
     var d=Devices.Get(layout);var s=new Store(layout);
     var state=s.Read();

@@ -1,12 +1,12 @@
-# StarKeep 3.7.2
+# StarKeep 3.7.3
 
 [StarKeep](https://github.com/Cero-SC/StarKeep) is an independent Windows x64 tray app for Star Citizen LIVE and PTU. It backs up settings, tracks controllers and can repair changed joystick slot assignments during startup. The dashboard and desktop notices use the Starship Delta icon.
 
 ## Install or run portably
 
-1. From [StarKeep releases](https://github.com/Cero-SC/StarKeep/releases), download `StarKeep-3.7.2-Setup.exe` or `StarKeep-3.7.2-portable.zip` and the matching `SHA256SUMS.txt`.
-2. Run `Get-FileHash .\StarKeep-3.7.2-Setup.exe -Algorithm SHA256` in PowerShell, substituting the ZIP filename for a portable installation. Compare the result with the exact filename in the checksum list before continuing.
-3. Exit any previous version using its tray menu. Run Setup as your Windows user. Choose the Desktop and Start Menu shortcuts you want. Setup includes .NET and installs to `%LOCALAPPDATA%\StarKeep\Versions\3.7.2`. It leaves Windows Startup and earlier versions alone.
+1. From [StarKeep releases](https://github.com/Cero-SC/StarKeep/releases), download `StarKeep-3.7.3-Setup.exe` or `StarKeep-3.7.3-portable.zip` and the matching `SHA256SUMS.txt`.
+2. Run `Get-FileHash .\StarKeep-3.7.3-Setup.exe -Algorithm SHA256` in PowerShell, substituting the ZIP filename for a portable installation. Compare the result with the exact filename in the checksum list before continuing.
+3. Exit any previous version using its tray menu. Run Setup as your Windows user. Choose the Desktop and Start Menu shortcuts you want. Setup includes .NET and installs to `%LOCALAPPDATA%\StarKeep\Versions\3.7.3`. It leaves Windows Startup and earlier versions alone.
 4. For portable use, extract the full ZIP to an empty directory. Keep the `Interface` folder beside `StarKeep.exe`. Both editions use the same per-user data folder.
 
 Close the dashboard to leave protection running. Choose **Open StarKeep** or double-click the tray icon to return. **Exit StarKeep** ends monitoring. To uninstall, use **Settings → Apps → Installed apps → StarKeep**. User profiles, backups and previous versions remain available.
@@ -15,9 +15,9 @@ Close the dashboard to leave protection running. Choose **Open StarKeep** or dou
 
 Close the game and resolve pending repairs or locked bindings in the previous app before switching. Exit the old tray app. StarKeep checks for the legacy instance before opening its dashboard.
 
-On first start, if `%LOCALAPPDATA%\StarKeep` contains neither `controllers.json` nor a `Backups` directory, StarKeep copies supported data from `%LOCALAPPDATA%\SC Settings Keeper`. This includes controller registration and order, active profiles, library and cloud paths, preference flags, backups and adjusted controls. The source stays intact. Existing destination files are preserved.
+On startup, StarKeep copies missing supported files from `%LOCALAPPDATA%\SC Settings Keeper` until it records completion in `%LOCALAPPDATA%\StarKeep\migration-v1.done`. Upgrading from earlier StarKeep releases triggers this check even if controllers or backups are already present. This includes controller registration and order, active profiles, library and cloud paths, preference flags, backups and adjusted controls. The source stays intact. Existing destination files are preserved.
 
-Installed programs, update downloads, interface files, repair journals, lock records, logs and staging files are excluded. Unreadable files are skipped individually. Check your profiles and controllers after migration. If a file was locked, the original remains in the old folder. Once either first-run condition is no longer met, automatic migration stops.
+Installed programs, update downloads, interface files, repair journals, lock records, logs and staging files are excluded. If a file is locked or a folder cannot be read, StarKeep continues with other files and retries missing data on the next normal start. It writes the marker only after a complete pass. Check your profiles and controllers after migration.
 
 ## Controller Hub and Binding Guard
 
@@ -61,4 +61,4 @@ Use PowerShell from the repository root with the local .NET 10 SDK on Windows x6
 
 The source project retains its internal filename and builds `StarKeep.exe`. Tests use synthetic game files, isolated migration folders, a loopback release server and a disposable installation with shortcuts and registry writes disabled. DPI previews are saved to `renders/v370`.
 
-The build produces `artifacts/StarKeep-3.7.2-portable.zip`. The test build packages `artifacts/setup/StarKeep-Setup.exe`. The Windows release workflow stages the versioned installer, portable ZIP and SHA-256 checksums in `dist` and uses the artifact name `starkeep-windows`.
+The build produces `artifacts/StarKeep-3.7.3-portable.zip`. The test build packages `artifacts/setup/StarKeep-Setup.exe`. The Windows release workflow stages the versioned installer, portable ZIP and SHA-256 checksums in `dist` and uses the artifact name `starkeep-windows`.

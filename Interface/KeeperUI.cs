@@ -180,8 +180,10 @@ public sealed class KeeperDashboard : Form {
   if(size.Width<=0||size.Height<=0)return;
   var source=new Rectangle(x,y,size.Width,size.Height);
   // A child can briefly extend outside the client during a resize.
-  if(!ClientRectangle.Contains(source))graphics.Clear(BackColor);
-  graphics.DrawImage(backdrop,new Rectangle(Point.Empty,size),source,GraphicsUnit.Pixel);
+  var crop=HiddenRender.ClampCrop(source,backdrop.Size);
+  if(crop!=source)graphics.Clear(BackColor);
+  if(crop.IsEmpty)return;
+  graphics.DrawImage(backdrop,new Rectangle(crop.X-x,crop.Y-y,crop.Width,crop.Height),crop,GraphicsUnit.Pixel);
  }
  sealed class Grid : TableLayoutPanel {
   public bool Card;

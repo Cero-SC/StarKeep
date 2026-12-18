@@ -26,7 +26,7 @@ static class Setup {
   using var stream=entry.Open();
   return SHA256.HashData(stream).SequenceEqual(Hash(file));
  }
- static void Shortcut(string root,Environment.SpecialFolder folder,bool remove){
+ static void Shortcut(string root,Environment.SpecialFolder folder,bool remove,Stack<Action> undo=null){
   var path=Path.Combine(Environment.GetFolderPath(folder),Title+".lnk");
   var target=Path.Combine(root,App);
   if(remove&&!File.Exists(path))return;
@@ -36,10 +36,19 @@ static class Setup {
    if(Same(link.TargetPath,target))File.Delete(path);
    return;
   }
+  Plain(path);
+  var previous=File.Exists(path)?File.ReadAllBytes(path):null;
+  undo.Push(()=>{
+   Plain(path);
+   if(!File.Exists(path))return;
+   dynamic current=shell.CreateShortcut(path);
+   if(!Same(current.TargetPath,target))return;
+   if(previous==null)File.Delete(path);else File.WriteAllBytes(path,previous);
+  });
   link.TargetPath=target;link.Arguments="";link.WorkingDirectory=root;
   link.IconLocation=target+",0";link.Description=Title;link.Save();
  }
- static void Register(string root,bool remove){
+ static void Register(string root,bool remove,Stack<Action> undo=null){
   var path=Path.Combine(root,Uninstaller);
   if(remove){
    string installed;
@@ -55,12 +64,27 @@ static class Setup {
    }
    return;
   }
+  using var prior=Registry.CurrentUser.OpenSubKey(Key);
   using var k=Registry.CurrentUser.CreateSubKey(Key);
-  k.SetValue("DisplayName",Title);k.SetValue("DisplayVersion",Version);
-  k.SetValue("InstallLocation",root);k.SetValue("DisplayIcon",Path.Combine(root,App));
-  k.SetValue("UninstallString",$"\"{path}\" --uninstall --install-dir \"{root}\"");
-  k.SetValue("QuietUninstallString",k.GetValue("UninstallString")+" --quiet");
-  k.SetValue("NoModify",1);k.SetValue("NoRepair",1);
+  if(prior==null)undo.Push(()=>{
+   using var current=Registry.CurrentUser.OpenSubKey(Key);
+   if(current is {ValueCount:0,SubKeyCount:0})Registry.CurrentUser.DeleteSubKey(Key,false);
+  });
+  void Set(string name,object value){
+   var old=k.GetValue(name,null,RegistryValueOptions.DoNotExpandEnvironmentNames);
+   var kind=old==null?RegistryValueKind.Unknown:k.GetValueKind(name);
+   k.SetValue(name,value);
+   undo.Push(()=>{
+    using var current=Registry.CurrentUser.OpenSubKey(Key,true);
+    if(current==null||!Equals(current.GetValue(name,null,RegistryValueOptions.DoNotExpandEnvironmentNames),value))return;
+    if(old==null)current.DeleteValue(name,false);else current.SetValue(name,old,kind);
+   });
+  }
+  Set("DisplayName",Title);Set("DisplayVersion",Version);
+  Set("InstallLocation",root);Set("DisplayIcon",Path.Combine(root,App));
+  Set("UninstallString",$"\"{path}\" --uninstall --install-dir \"{root}\"");
+  Set("QuietUninstallString",k.GetValue("UninstallString")+" --quiet");
+  Set("NoModify",1);Set("NoRepair",1);
  }
  static void Apply(string root,bool remove,bool registry,bool desktop,bool menu){
   Require(!Same(root,Path.GetPathRoot(root)),"Select an application directory.");
@@ -77,6 +101,9 @@ static class Setup {
     if(Matches(Target(entry.FullName),entry))File.Delete(Target(entry.FullName));
   }else{
    var created=new List<string>();
+   var undo=new Stack<Action>();
+   var folders=new List<string>();
+   for(string dir=Target("Interface");dir!=null&&!Directory.Exists(dir);dir=Path.GetDirectoryName(dir))folders.Add(dir);
    try{
     Directory.CreateDirectory(Target("Interface"));
     foreach(var entry in archive.Entries){
@@ -93,11 +120,17 @@ static class Setup {
      if(!File.Exists(path)){File.Copy(Environment.ProcessPath,path);created.Add(path);}
      Require(Hash(path).SequenceEqual(Hash(Environment.ProcessPath)),"Uninstaller verification failed.");
     }
+    if(registry)Register(root,false,undo);
+    if(desktop)Shortcut(root,Environment.SpecialFolder.DesktopDirectory,false,undo);
+    if(menu)Shortcut(root,Environment.SpecialFolder.Programs,false,undo);
+    return;
    }catch{
+    foreach(var revert in undo)try{revert();}catch{ /* Continue independent cleanup. */ }
     foreach(var file in created){
      try{if(File.Exists(file))File.Delete(file);}
      catch{ /* Preserve the original install error and continue cleanup. */ }
     }
+    foreach(var dir in folders)try{Plain(dir);Directory.Delete(dir,false);}catch{ /* Missing or nonempty. */ }
     throw;
    }
   }
@@ -106,6 +139,19 @@ static class Setup {
   if(menu)Shortcut(root,Environment.SpecialFolder.Programs,remove);
   if(remove)foreach(var folder in new[]{Target("Interface"),root})
    if(Directory.Exists(folder)&&!Directory.EnumerateFileSystemEntries(folder).Any())Directory.Delete(folder);
+ }
+ static void WaitForOld(int pid){
+  if(pid==0||pid==Environment.ProcessId)return;
+  Process old;
+  try{old=Process.GetProcessById(pid);}catch(ArgumentException){return;}
+  using(old){
+   var timer=Stopwatch.StartNew();
+   while(!old.HasExited){
+    int remaining=20000-(int)timer.ElapsedMilliseconds;
+    Require(remaining>0,$"StarKeep process {pid} did not exit within 20 seconds. Close it and retry Setup.");
+    if(old.WaitForExit(Math.Min(250,remaining)))return;
+   }
+  }
  }
  [STAThread] static int Main(string[] args){
   bool quiet=args.Contains("--quiet");
@@ -161,13 +207,16 @@ static class Setup {
     if(form.ShowDialog()!=DialogResult.OK)return 0;
     desktop=desk.Checked;menu=start.Checked;launch=run.Checked&&!remove;
    }
+   if(!remove)WaitForOld(waitPid);
    Apply(root,remove,registry,desktop,menu);
    if(launch&&!remove){
-    if(waitPid>0&&waitPid!=Environment.ProcessId){
-     try{using var old=Process.GetProcessById(waitPid);old.WaitForExit(10000);}
-     catch(ArgumentException){}catch(InvalidOperationException){}
+    Process Start()=>Process.Start(new ProcessStartInfo(Path.Combine(root,App)){WorkingDirectory=root,UseShellExecute=false})
+     ??throw new IOException("Could not start StarKeep.");
+    using var started=Start();
+    if(started.WaitForExit(3000)){
+     WaitForOld(waitPid);
+     Start().Dispose();
     }
-    Process.Start(new ProcessStartInfo(Path.Combine(root,App)){WorkingDirectory=root,UseShellExecute=false})?.Dispose();
    }
    else if(!quiet)MessageBox.Show(remove?"Uninstall finished. Profiles and backups were kept.":"Installation complete.",Title);
    return 0;

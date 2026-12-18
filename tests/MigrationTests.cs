@@ -16,7 +16,7 @@ partial class Tests {
    "Backups/BindingGuard/session/PTU.xml","Backups/BindingGuard/session/LIVE.xml"
   ];
   string[] skip=[
-   "Versions/old/app.exe","Updates/old.exe","Interface/old.png","session.log","pending-repair.json","guard-locks.json",
+   "migration-v1.done","Backups/migration-v1.done","Versions/old/app.exe","Updates/old.exe","Interface/old.png","session.log","pending-repair.json","guard-locks.json",
    "README-old.txt","startup-checks.txt","Keeper.ps1","unlisted.json","Backups/.stage-failed/temp.xml",
    "Backups/deep/.STAGE-skip/data.xml","Backups/nested/Versions/app.exe","Backups/Updates/ignored.zip",
    "Backups/Interface/logo.png","Backups/log.LOG","Backups/partial.tmp","Backups/previous.BAK",
@@ -45,19 +45,24 @@ partial class Tests {
   Check(!Directory.Exists(Target("Backups/.stage-failed"))&&!Directory.Exists(Target("Versions")),"excluded directory copied");
   Check(InventoryOf(old).SequenceEqual(before),"legacy contents or metadata changed");
   Console.WriteLine("PASS StarKeep migration preserves source, copies preferences, profiles, history and locks' backup copies, skips blocked files and staging");
+  const string marker="migration-v1.done";
+  Check(!File.Exists(Target(marker)),"locked file marked complete");
   Text(Target("controllers.json"),"custom");
+  Layout.MigrateLegacyData(old,home);
+  Check(Digest(Target(locked))==Digest(Legacy(locked))&&File.Exists(Target(marker))&&
+   File.ReadAllText(Target("controllers.json"))=="custom","retry after unlocking");
+  Console.WriteLine("PASS locked migration retries missing files and records completion after unlock");
+  home=Path.Combine(root,"interrupted");
+  Text(Target("controllers.json"),"custom");Text(Target("sync-folder.txt"),"keep");
+  Directory.CreateDirectory(Target("Backups"));
+  Layout.MigrateLegacyData(old,home);
+  Check(keep.Append(locked).All(x=>File.Exists(Target(x)))&&File.ReadAllText(Target("controllers.json"))=="custom"&&
+   File.ReadAllText(Target("sync-folder.txt"))=="keep"&&File.ReadAllText(Target(marker))=="1","interrupted migration");
+  File.Delete(Target(locked));
   var migrated=InventoryOf(home);
   Layout.MigrateLegacyData(old,home);
   Check(InventoryOf(home).SequenceEqual(migrated)&&InventoryOf(old).SequenceEqual(before),"repeat migration changed files");
-  foreach(string sentinel in new[]{"Backups","controllers.json"}){
-   var existing=Path.Combine(root,"already-"+sentinel);
-   if(sentinel=="Backups")Directory.CreateDirectory(Path.Combine(existing,sentinel));
-   else Text(Path.Combine(existing,sentinel),"existing");
-   var initial=InventoryOf(existing);
-   Layout.MigrateLegacyData(old,existing);
-   Check(initial.SequenceEqual(InventoryOf(existing)),"ignored first-run guard "+sentinel);
-  }
-  Console.WriteLine("PASS one-time migration, independent controllers and Backups guards, no overwrite of existing target files");
+  Console.WriteLine("PASS partial installation resumes with controllers and Backups present, preserves target edits and stops at marker");
 
   Check(Program.Signal==@"Local\StarKeep-Open-v1"&&Program.Instance==@"Local\StarKeep-v1"&&
    Program.LegacyInstance==@"Local\SCSettingsKeeper-v1","instance identity");

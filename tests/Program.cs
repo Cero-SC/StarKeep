@@ -38,6 +38,7 @@ partial class Tests{
  foreach(var k in keys){Directory.CreateDirectory(Path.GetDirectoryName(l.Profile(k)));Write(l.Profile(k),Orig(k));Text(Path.Combine(l.Root(k),@"USER\Client\0\game.cfg"),"test");}
  RenderCropTests(tmp);
  MigrationTests(tmp);
+ RestoreRollbackTests(tmp,Orig);
  UpdaterTests(tmp);
  AuditTests(tmp,l,store,ids,Orig);
  SessionTests(tmp,Orig);
@@ -378,6 +379,24 @@ partial class Tests{
     client.GetPixel(9,10).ToArgb()==Color.Navy.ToArgb(),"normal framed client pixels");
   }
   Console.WriteLine("PASS normal hidden client crop preserves dimensions and pixel coordinates");
+  using(var orbit=new KeeperDashboard{Space=new Bitmap(8,8),BackColor=Color.Magenta})
+  using(var slice=new Bitmap(16,16)){
+   var paint=typeof(KeeperDashboard).GetMethod("PaintOrbit",System.Reflection.BindingFlags.Instance|System.Reflection.BindingFlags.NonPublic);
+   void Draw(int x,int y){
+    using var g=Graphics.FromImage(slice);
+    g.Clear(Color.Lime);
+    paint.Invoke(orbit,[g,x,y,slice.Size]);
+   }
+   int clear=orbit.BackColor.ToArgb();
+   Draw(0,0);int first=slice.GetPixel(0,0).ToArgb();
+   Draw(-4,-3);
+   Check(first!=clear&&slice.GetPixel(4,3).ToArgb()==first&&slice.GetPixel(3,3).ToArgb()==clear,"orbit offset");
+   Draw(orbit.ClientSize.Width-5,0);
+   Check(slice.GetPixel(4,2).ToArgb()!=clear&&slice.GetPixel(5,2).ToArgb()==clear,"orbit right edge");
+   Draw(int.MaxValue,0);
+   Check(slice.GetPixel(0,0).ToArgb()==clear&&slice.GetPixel(15,15).ToArgb()==clear,"orbit outside");
+  }
+  Console.WriteLine("PASS orbit resize crops preserve pixel offsets and clear uncovered regions");
   var screen=Screen.PrimaryScreen?.Bounds.Size??new Size(1024,768);
   var limit=SystemInformation.MaxWindowTrackSize;
   var requested=new Size(Math.Max(2065,screen.Width+32),Math.Max(1225,limit.Height+32));
@@ -397,8 +416,8 @@ partial class Tests{
   var assembly=typeof(KeeperDashboard).Assembly;
   var version=System.Diagnostics.FileVersionInfo.GetVersionInfo(assembly.Location);
   Check(assembly.GetName().Name=="StarKeep"&&view.Text=="StarKeep"&&Tree(view).Any(c=>c is Label&&c.Text=="StarKeep"),"StarKeep title and assembly");
-  Check(assembly.GetName().Version==new Version(3,7,2,0)&&version.FileVersion=="3.7.2.0"&&
-   version.ProductVersion=="3.7.2"&&KeeperDashboard.Release=="3.7.2","release metadata");
+  Check(assembly.GetName().Version==new Version(3,7,3,0)&&version.FileVersion=="3.7.3.0"&&
+   version.ProductVersion=="3.7.3"&&KeeperDashboard.Release=="3.7.3","release metadata");
   var brand=(PictureBox)view.Controls.Find("brand",true).Single();
   using var png=new Bitmap(Path.Combine(dir,"logo.png"));
   Check(png.Width>=256&&brand.Image is Bitmap loaded&&loaded.Size==png.Size&&view.Icon!=null,"brand PNG");
@@ -434,7 +453,7 @@ partial class Tests{
   g.TextRenderingHint=System.Drawing.Text.TextRenderingHint.AntiAliasGridFit;
   g.Clear(Color.FromArgb(17,38,59));
   g.DrawString("StarKeep   /   Starship Delta",heading,Brushes.White,28,20);
-  g.DrawString("v3.7.2     ·     ICO at 100%",label,muted,952,29);
+  g.DrawString("v3.7.3     ·     ICO at 100%",label,muted,952,29);
   g.FillRectangle(light,0,78,1180,316);
   g.FillRectangle(dark,0,394,1180,316);
   int[] sizes=[16,24,32,48,64,128,256];
@@ -462,7 +481,38 @@ partial class Tests{
   g.DrawString("StarKeep title bar   /   96 DPI",label,muted,28,734);
   g.DrawImage(title,new Rectangle(0,772,1180,58),new Rectangle(0,0,1180,58),GraphicsUnit.Pixel);
   sheet.Save(Path.Combine(output,"starship-delta-preview.png"),System.Drawing.Imaging.ImageFormat.Png);
-  Console.WriteLine("PASS v3.7.2 metadata, seven PNG-compressed ICO frames, transparent corners, opaque ring and delta, brand PNG and fallback");
+  Console.WriteLine("PASS v3.7.3 metadata, seven PNG-compressed ICO frames, transparent corners, opaque ring and delta, brand PNG and fallback");
+ }
+ static void RestoreRollbackTests(string tmp,Func<string,byte[]> original){
+  string root=Path.Combine(tmp,"rollback");
+  var l=new Layout(Path.Combine(root,"home"),root,Path.Combine(root,"gfx"));
+  var store=new Store(l);
+  string profile=l.Profile("LIVE"),folder=Path.GetDirectoryName(profile);
+  string config=Path.Combine(l.Root("LIVE"),@"USER\Client\0\game.cfg");
+  string added=Path.Combine(folder,"attributes.xml"),last=Path.Combine(folder,"profile.xml");
+  Write(profile,original("LIVE"));Text(config,"new");Text(added,"<created/>");Text(last,"<new/>");
+  store.Save(store.Read());var zip=store.Latest;
+  Text(config,"original");Text(profile,"<original/>");File.Delete(added);Text(last,"<old/>");
+  var before=store.Read();
+  Refuse(()=>store.Restore(zip,()=>{
+   if(File.Exists(added))Text(last,"<external/>");
+  }),"Concurrent edit");
+  Check(File.ReadAllText(config)=="original"&&File.ReadAllText(profile)=="<original/>"&&!File.Exists(added)&&
+   File.ReadAllText(last)=="<external/>"&&BindHistory.Previous(l)==null&&store.Open(store.Latest).Signature==before.Signature,
+   "partial restore rollback, backup or undo state");
+  Console.WriteLine("PASS interrupted restore rolls back changed and newly created files, retains prior ZIP and preserves external edits");
+  Text(last,"<old/>");
+  try{
+   store.Restore(zip,()=>{
+    if(File.ReadAllText(last)!="<new/>")return;
+    Text(config,"external");
+    throw new IOException("final guard refused");
+   });
+   throw new Exception("expected final guard refusal");
+  }catch(IOException e) when(e.InnerException?.Message=="final guard refused"&&e.Message.Contains("concurrent edit preserved")){}
+  Check(File.ReadAllText(config)=="external"&&!File.Exists(added)&&File.ReadAllText(profile)=="<original/>"&&
+   File.ReadAllText(last)=="<old/>"&&BindHistory.Previous(l)==null,"final guard rollback overwrote external edit");
+  Console.WriteLine("PASS final guard failure reports rollback conflict and preserves a newer edit to an already written file");
  }
  static void PlacementRegression(){
   var primary=new Rectangle(0,0,2560,1400);
