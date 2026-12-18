@@ -144,7 +144,7 @@ partial class Tests {
   foreach(var item in app.MenuCommands){routed=null;item.PerformClick();Check(item.Name==routed,"tray command "+item.Name);}
   using(var events=new KeeperEvents(dash,()=>{},()=>{},[],"Keeper-Test-"+Guid.NewGuid().ToString("N"))){}
   Console.WriteLine($"PASS {tested.Count} dashboard controls, {commands.Length} tray command routes, handoff disposal");
-  var folder=Directory.CreateDirectory(Path.Combine("renders","v360")).FullName;
+  var folder=Directory.CreateDirectory(Path.Combine("renders","v361")).FullName;
   using var toast=new Toast(true,96);
   Styles(toast.Card,0x08000088);
   foreach(var state in new[]{"busy","success","warning"}){
@@ -192,7 +192,7 @@ partial class Tests {
    Check(error==null?proc.ExitCode==0:proc.ExitCode==1&&diagnostic.Contains(error),"sandbox installer "+remove+" "+diagnostic);
   }
   Execute(false,"Missing directory for --install-dir",true);
-  using var portable=ZipFile.OpenRead(Path.Combine(Path.GetDirectoryName(exe),"..","SCSettingsKeeper-3.6.0-portable.zip"));
+  using var portable=ZipFile.OpenRead(Path.Combine(Path.GetDirectoryName(exe),"..","SCSettingsKeeper-3.6.1-portable.zip"));
   Check(portable.Entries.Count==4,"portable payload");
   var conflict=Path.Combine(sandbox,portable.Entries.Last().FullName);
   Text(conflict,"existing content");

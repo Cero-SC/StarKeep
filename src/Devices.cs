@@ -199,12 +199,13 @@ internal record Marker(DateTime Engine,DateTime Pad,string[] Order){
 }
 
 internal sealed class LogState {
- static readonly Regex late=new(@"LoadingFrontendConfig|DataCore\] Binary Data Loaded|Game Post Load|SC_Frontend|Disconnected joystick",RegexOptions.IgnoreCase);
+ internal const string PastStartup="Mid-session attach · startup markers already passed";
+ static readonly Regex late=new(@"LoadingFrontendConfig|DataCore\] Binary Data Loaded|Game Post Load|SC_Frontend",RegexOptions.IgnoreCase);
  static readonly Regex signal=new(@"^<([\dT:.Z-]+)> (Input initialization|Initializing 3D Engine|- Connected joystick(\d+): .*?\{([0-9A-Fa-f-]{36})\}\s*)\r?$");
  static readonly Regex connected=new(@" - Connected joystick\d+:");
  DateTime input,engine;
  int heads,engines,connections;
- bool abort;
+ bool abort,disconnected;
  List<(DateTime Time,int Slot,string Id)> pads=[];
  public LogState Preview(string tail){
   var copy=(LogState)MemberwiseClone();
@@ -212,6 +213,7 @@ internal sealed class LogState {
  }
  public void Add(string line){
   abort|=late.IsMatch(line);
+  disconnected|=line.Contains("Disconnected joystick",StringComparison.OrdinalIgnoreCase);
   connections+=connected.Count(line);
   var m=signal.Match(line);
   if(!m.Success)return;
@@ -221,8 +223,11 @@ internal sealed class LogState {
   else{engines++;engine=time;}
  }
  public Marker Result(DateTime started,DateTime now){
+  // Old log content from another PID must never rule out a new startup.
+  if(engine>=started&&(now-engine).TotalMilliseconds>1450)throw new InvalidDataException(PastStartup);
   if(heads==0||input<started)return null;
-  Check(!abort,"Late marker or disconnected controller");
+  Check(!abort,PastStartup);
+  Check(!disconnected,"Disconnected joystick controller");
   if(engines==0)return null;
   Check(heads==1&&engines==1,"Duplicate initialization");
   Check(input<=engine&&engine<=now&&(now-engine).TotalMilliseconds<=1450,"Startup window closed");

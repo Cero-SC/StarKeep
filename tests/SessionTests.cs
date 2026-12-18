@@ -2,10 +2,50 @@ using static Safe;
 using System.Reflection;
 
 partial class Tests {
+ static void RepairNoticeTests(Layout l){
+  using var dash=new KeeperDashboard{Armed=true,InGame=true};
+  using var notice=new Toast(true,96);
+  bool Report(string channel,string result,string reason=null,int channels=2){
+   dash.Issue="Check controllers";
+   notice.Show($"Importing {channel} keybinds…","Verifying controller order and settings",true);
+   return KeeperApp.ReportRepair(l,dash,notice,channel,731,result,reason,channels,3,62);
+  }
+  bool Shows(string title,string detail,bool warning)=>notice.Visible&&!notice.Busy&&notice.Card.Warning==warning&&
+   notice.Card.Controls.OfType<Label>().Select(x=>x.Text).SequenceEqual(new[]{title,detail});
+  const string timeout="Timed out waiting for fresh controller order";
+  const string updated="Updated file during startup; in-game result unconfirmed";
+  foreach(string channel in new[]{"LIVE","PTU"}){
+   foreach(string result in new[]{timeout,Repair.MidSession,LogState.PastStartup,"Auto-Rebinding paused"}){
+    Check(!Report(channel,result)&&dash.Issue==""&&dash.PillText=="In Game"&&!notice.Visible&&!notice.Card.Warning,"inconclusive check warned");
+    Check(File.ReadAllLines(Path.Combine(l.Home,"v3-session.log")).Last().Contains($"{channel} pid=731 repair skipped · {result}"),"quiet result log");
+   }
+   const string reason="1 controller missing · protected from reset";
+   Check(!Report(channel,timeout,reason)&&dash.Issue=="Bindings locked"&&dash.Info==reason&&
+    Shows(channel+" bindings locked",reason,true),"real lock hidden");
+   Check(Report(channel,"Already matched")&&Shows(channel+" keybinds verified","3 controllers ready · order matched",false),"matched toast");
+   Check(Report(channel,updated)&&Shows(channel+" keybinds applied","All channels aligned · 62 ms",false),"multi-channel toast");
+   Check(Report(channel,updated,channels:1)&&Shows(channel+" keybinds applied","3 controllers aligned · 62 ms",false),"single-channel toast");
+  }
+  Console.WriteLine("PASS LIVE/PTU quiet timeout and mid-session log, clean pill, lock precedence, matched and applied notices");
+  var now=DateTime.UtcNow;
+  var start=now.AddSeconds(-30);
+  Check(!Repair.PastStartup(now.AddSeconds(-90),now)&&Repair.PastStartup(now.AddSeconds(-90).AddTicks(-1),now),"process startup boundary");
+  string Signal(DateTime when){
+   string prefix=$"<{when:O}> ";
+   return prefix+"Input initialization\n"+prefix+"- Connected joystick0: Stick {11110001-0000-4000-8000-000000000001}\n"+prefix+"Initializing 3D Engine";
+  }
+  Check(Marker.Parse(Signal(start.AddSeconds(-2)),start,now)==null,"previous process log used");
+  Check(Marker.Parse(Signal(now.AddMilliseconds(-1450)),start,now)!=null,"fresh pre-existing marker skipped");
+  Refuse(()=>Marker.Parse(Signal(now.AddMilliseconds(-1451)),start,now),LogState.PastStartup);
+  Refuse(()=>Marker.Parse(Signal(now)+"\nSC_Frontend",start,now),LogState.PastStartup);
+  Refuse(()=>Marker.Parse(Signal(now)+"\nDisconnected joystick",start,now),"Disconnected joystick");
+  Console.WriteLine("PASS 90-second attach threshold, expired and fresh markers, previous-session log, frontend and disconnect guards");
+ }
  static void SessionTests(string tmp,Func<string,byte[]> original){
   var root=Path.Combine(tmp,"sessions");
   var l=new Layout(Path.Combine(root,"keeper"),Path.Combine(root,"channels"),Path.Combine(root,"graphics"));
   var store=new Store(l);
+  RepairNoticeTests(l);
   void Idle(){}
   string Cfg(string ch)=>Path.Combine(l.Root(ch),@"USER\Client\0\game.cfg");
   foreach(var ch in new[]{"LIVE","PTU"}){
@@ -92,7 +132,7 @@ partial class Tests {
   }finally{BindingGuard.Unlock(l,"exit");}
   Check(Directory.GetDirectories(folder).Length==10,"guard retention");
   Console.WriteLine("PASS newest 20 automatic ZIPs, all named revisions, newest 10 guard groups plus active locks");
-  string output=Directory.CreateDirectory(Path.Combine("renders","v360")).FullName;
+  string output=Directory.CreateDirectory(Path.Combine("renders","v361")).FullName;
   using var dialog=new TransferDialog(plan,ch=>store.PlanTransfer(ch,Idle),96);
   using var toast=new Toast(true,96);
   int opened=0;

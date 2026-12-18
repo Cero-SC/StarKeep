@@ -29,7 +29,7 @@ partial class Tests {
   const string file="SCSettingsKeeper-3.7.0-Setup.exe";
   byte[] bytes=Encoding.UTF8.GetBytes("Inert fixture only");
   string hash=Hash(bytes).ToLowerInvariant();
-  string tag="v3.6.0",destination="/file",setupUrl=url+"asset",sums=hash+"  "+file+"\n";
+  string tag="v3.6.1",destination="/file",setupUrl=url+"asset",sums=hash+"  "+file+"\n";
   bool prerelease=false,draft=false,missing=false,badHeaders=false,game=false;
   string pageUrl=url+"release";
   bool omitPage=false;
@@ -43,7 +43,7 @@ partial class Tests {
     var headers=new WebHeaderCollection();
     while(await reader.ReadLineAsync(stop.Token) is {Length:>0} line)headers.Add(line);
     count++;
-    if(headers["User-Agent"]!="SC-Settings-Keeper/3.6.0"||headers["Accept"]!="application/vnd.github+json")badHeaders=true;
+    if(headers["User-Agent"]!="SC-Settings-Keeper/3.6.1"||headers["Accept"]!="application/vnd.github+json")badHeaders=true;
     byte[] body=[];
     string status="200 OK";
     switch(request.Split(' ')[1]){
@@ -123,7 +123,7 @@ partial class Tests {
    stop.Cancel();
    try{worker.GetAwaiter().GetResult();}catch(OperationCanceledException ex) when(ex.CancellationToken==stop.Token){}
   }
-  string output=Directory.CreateDirectory(Path.Combine("renders","v360")).FullName;
+  string output=Directory.CreateDirectory(Path.Combine("renders","v361")).FullName;
   using var toast=new Toast(true,96);
   int actions=0;
   void Click(int x,int y)=>typeof(KeeperNotice).GetMethod("OnMouseClick",BindingFlags.NonPublic|BindingFlags.Instance)

@@ -157,7 +157,7 @@ partial class Tests {
  }
 
  static void HubPreviews(Layout l,KeeperPads.Device[] twins,string tmp){
-  string folder=Directory.CreateDirectory(Path.Combine("renders","v360")).FullName;
+  string folder=Directory.CreateDirectory(Path.Combine("renders","v361")).FullName;
   KeeperPads.Device[] current=[twins[0],twins[2],new(){name="Auxiliary throttle",instance=Guid.NewGuid(),product=Guid.NewGuid()}];
   var slots=ControllerHubDialog.ListSlots(Devices.Registered(l),current);
   Check(slots.Select(x=>x.Status).SequenceEqual(new[]{"Connected","Missing","Order Shifted","Unregistered"}),"live hub statuses");

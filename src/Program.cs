@@ -363,6 +363,26 @@ internal sealed class KeeperApp:ApplicationContext {
   dash.Channel=dialog.Selected.Stamp.Channel;
   Copy();Inventory();toast.Show("Profile loaded",dialog.Selected.Stamp.Name);
  }
+ internal static bool ReportRepair(Layout l,KeeperDashboard dash,Toast toast,string channel,int pid,
+  string result,string lockReason,int installed,int controllers,int milliseconds){
+  if(lockReason!=null){
+   dash.Issue="Bindings locked";dash.Info=lockReason;
+   toast.Show($"{channel} bindings locked",lockReason,false,true);
+   return false;
+  }
+  dash.Issue="";
+  if(result.StartsWith("Updated file",StringComparison.Ordinal)){
+   toast.Show($"{channel} keybinds applied",installed>1?$"All channels aligned · {milliseconds} ms":$"{controllers} controllers aligned · {milliseconds} ms");
+   return true;
+  }
+  if(result=="Already matched"){
+   toast.Show($"{channel} keybinds verified",$"{controllers} controllers ready · order matched");
+   return true;
+  }
+  if(toast.Busy)toast.Dismiss();
+  l.Log($"{channel} pid={pid} repair skipped · {result}");
+  return false;
+ }
  async Task Monitor(Session game){
   StopUpdateForGame();
   monitoring=true;
@@ -376,27 +396,21 @@ internal sealed class KeeperApp:ApplicationContext {
   var ct=shutdown.Token;
   try{
    string channel=game.Channel;
-   dash.Status="Checking profile";toast.Show($"Importing {channel} keybinds…","Verifying controller order and settings",true);dash.Render();
+   dash.Status="Checking profile";
+   if(!Repair.PastStartup(game.Started,DateTime.UtcNow))
+    toast.Show($"Importing {channel} keybinds…","Verifying controller order and settings",true);
+   dash.Render();
    string result;
    var repairTask=Task.Run(()=>Repair.Run(l,game,ct),ct);
    var capture=Task.Run(()=>store.Read(channel),ct);
    try{
     result=await repairTask;
-   }catch(Exception e){result=e.GetBaseException().Message;l.Log("Repair skipped: "+result);}
+   }catch(Exception e){result=e.GetBaseException().Message;}
    if(closing)return;
    repairing=false;
    if(game.LastRepairSummary!=null)dash.RecordRepair(game.Channel,game.LastRepairSummary);
-   bool fixedSlots=result.StartsWith("Updated file"),matched=result=="Already matched";
-   if(game.LockReason!=null){
-    dash.Issue="Bindings locked";dash.Info=game.LockReason;
-    toast.Show($"{channel} bindings locked",game.LockReason,false,true);
-   }
-   else if(fixedSlots)toast.Show($"{channel} keybinds applied",game.InstalledChannels>1?$"All channels aligned · {game.RepairMilliseconds} ms":$"{game.ControllerCount} controllers aligned · {game.RepairMilliseconds} ms");
-   else if(matched)toast.Show($"{channel} keybinds verified",$"{game.ControllerCount} controllers ready · order matched");
-   else{
-    dash.Issue="Check controllers";dash.Info=result;
-    toast.Show($"{channel} keybinds check",result,false,true);
-   }
+   bool verified=ReportRepair(l,dash,toast,channel,game.Pid,result,game.LockReason,
+    game.InstalledChannels,game.ControllerCount,game.RepairMilliseconds);
    Refresh();
    string baseline=null;
    try{
@@ -429,7 +443,7 @@ internal sealed class KeeperApp:ApplicationContext {
       }
       if(!started){
        started=true;
-       if(fixedSlots||matched){
+       if(verified){
         var current=Devices.Get(l);
         Check(Bindings.Order(Read(l.Profile(game.Channel))).SequenceEqual(current.Last),"Unconfirmed controller order");
         dash.PadText=current.Label;dash.Summary=current.Rows.Length+" trusted devices connected";

@@ -153,6 +153,8 @@ internal sealed class Repair : IDisposable {
   }
  }
  public void Dispose()=>tx.Dispose();
+ internal static bool PastStartup(DateTime started,DateTime now)=>(now-started).TotalSeconds>90;
+ internal const string MidSession="Mid-session attach · past 90-second startup window";
  public static string Run(Layout l,Session game,CancellationToken token){
   if(!l.GuardEnabled)return "Binding Guard paused";
   void VerifySession(){
@@ -169,6 +171,8 @@ internal sealed class Repair : IDisposable {
    if(issue!=null)return Protect(issue);
    if(File.Exists(l.Locks))return Protect("Previous lock retained · protected from reset");
   }
+  // Always check real Binding Guard mismatches above, even when attaching late.
+  if(PastStartup(game.Started,DateTime.UtcNow))return MidSession;
   if(!l.Rebind)return "Auto-Rebinding paused";
   try{return RunVerified(l,game,token);}
   catch(InvalidDataException e) when(l.Protect&&(File.Exists(l.Trust)||File.Exists(l.Controllers))&&(e.Message.Contains("controller",StringComparison.OrdinalIgnoreCase)||
@@ -192,13 +196,15 @@ internal sealed class Repair : IDisposable {
   fs.Changed+=(_,_)=>{try{signal.Set();}catch(ObjectDisposedException){}};
   fs.EnableRaisingEvents=true;
   var alive=Stopwatch.StartNew();
-  while((DateTime.UtcNow-game.Started).TotalSeconds<=90){
+  while(!PastStartup(game.Started,DateTime.UtcNow)){
    token.ThrowIfCancellationRequested();
    if(alive.ElapsedMilliseconds>=500){Check(game.Current(),"Game closed");alive.Restart();}
    var info=new FileInfo(path);
    if(!info.Exists || info.LastWriteTimeUtc<game.Started.AddSeconds(-1) || (info.Length==prev && info.LastWriteTimeUtc.Ticks==write)){signal.WaitOne(15);continue;}
    var marks=new Marks();Marker marker;
-   try{marker=reader.Poll();}catch(IOException){signal.WaitOne(15);continue;}
+   try{marker=reader.Poll();}
+   catch(InvalidDataException e) when(e.Message==LogState.PastStartup){return LogState.PastStartup;}
+   catch(IOException){signal.WaitOne(15);continue;}
    prev=info.Length;write=info.LastWriteTimeUtc.Ticks;
    if(marker==null)continue;
    var observed=DateTime.UtcNow;

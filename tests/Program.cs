@@ -250,7 +250,7 @@ partial class Tests{
  var target=Environment.GetEnvironmentVariable("KEEPER_RENDER_DIR");
  var exports=new List<string>();
  string Output(string name,int dpi){
-  var path=Path.Combine(tmp,$"keeper-v360-{name}.png");
+  var path=Path.Combine(tmp,$"keeper-v361-{name}.png");
   if(dpi==96){if(!exports.Contains(path))exports.Add(path);return path;}
   return path+"."+dpi+".png";
  }
@@ -353,8 +353,8 @@ partial class Tests{
   var dir=Path.Combine(AppContext.BaseDirectory,"Interface");
   var assembly=typeof(KeeperDashboard).Assembly;
   var version=System.Diagnostics.FileVersionInfo.GetVersionInfo(assembly.Location);
-  Check(assembly.GetName().Version==new Version(3,6,0,0)&&version.FileVersion=="3.6.0.0"&&
-   version.ProductVersion=="3.6.0"&&KeeperDashboard.Release=="3.6.0","release metadata");
+  Check(assembly.GetName().Version==new Version(3,6,1,0)&&version.FileVersion=="3.6.1.0"&&
+   version.ProductVersion=="3.6.1"&&KeeperDashboard.Release=="3.6.1","release metadata");
   var brand=(PictureBox)view.Controls.Find("brand",true).Single();
   using var png=new Bitmap(Path.Combine(dir,"logo.png"));
   Check(png.Width>=256&&brand.Image is Bitmap loaded&&loaded.Size==png.Size&&view.Icon!=null,"brand PNG");
@@ -377,8 +377,8 @@ partial class Tests{
   }
   ValidateLogo(png,png.Width);
   ValidateLogo((Bitmap)brand.Image,png.Width);
-  var output=Path.GetFullPath(Path.Combine("renders","v360"));
-  using var title=new Bitmap(Path.Combine(output,"keeper-v360-96dpi.png"));
+  var output=Path.GetFullPath(Path.Combine("renders","v361"));
+  using var title=new Bitmap(Path.Combine(output,"keeper-v361-96dpi.png"));
   using var sheet=new Bitmap(1180,830);
   using var g=Graphics.FromImage(sheet);
   using var heading=new Font("Segoe UI Semibold",24,GraphicsUnit.Pixel);
@@ -390,7 +390,7 @@ partial class Tests{
   g.TextRenderingHint=System.Drawing.Text.TextRenderingHint.AntiAliasGridFit;
   g.Clear(Color.FromArgb(17,38,59));
   g.DrawString("SC Settings Keeper   /   Starship Delta",heading,Brushes.White,28,20);
-  g.DrawString("v3.6.0     ·     ICO at 100%",label,muted,952,29);
+  g.DrawString("v3.6.1     ·     ICO at 100%",label,muted,952,29);
   g.FillRectangle(light,0,78,1180,316);
   g.FillRectangle(dark,0,394,1180,316);
   int[] sizes=[16,24,32,48,64,128,256];
@@ -418,7 +418,7 @@ partial class Tests{
   g.DrawString("Keeper title bar   /   96 DPI",label,muted,28,734);
   g.DrawImage(title,new Rectangle(0,772,1180,58),new Rectangle(0,0,1180,58),GraphicsUnit.Pixel);
   sheet.Save(Path.Combine(output,"starship-delta-preview.png"),System.Drawing.Imaging.ImageFormat.Png);
-  Console.WriteLine("PASS v3.6.0 metadata, seven PNG-compressed ICO frames, transparent corners, opaque ring and delta, brand PNG and fallback");
+  Console.WriteLine("PASS v3.6.1 metadata, seven PNG-compressed ICO frames, transparent corners, opaque ring and delta, brand PNG and fallback");
  }
  static void PlacementRegression(){
   var primary=new Rectangle(0,0,2560,1400);
@@ -540,7 +540,7 @@ partial class Tests{
   Console.WriteLine($"PASS {buttons.Length} HUD buttons at {dpi} DPI, direct OnPaint, 0 magenta pixels");
  }
  static void CrossDpi(KeeperDashboard view,Store store,string tmp){
-  string output=Directory.CreateDirectory(Path.GetFullPath(Path.Combine("renders","v360"))).FullName;
+  string output=Directory.CreateDirectory(Path.GetFullPath(Path.Combine("renders","v361"))).FullName;
   using var save=new SaveProfileDialog("LIVE",store.Active,null,96);
   using var load=new LoadProfileDialog(store.Profiles(),"LIVE",96);
   using var toast=new Toast(true,96);
@@ -568,7 +568,7 @@ partial class Tests{
    foreach(int page in new[]{2,1,0}){
     view.Navigate(page);
     view.ChannelFolder=@"C:\Program Files\Roberts Space Industries\StarCitizen\LIVE";
-    var file=page==0?Path.Combine(output,$"keeper-v360-{dpi}dpi{suffix}.png"):Path.Combine(tmp,"tab.png");
+    var file=page==0?Path.Combine(output,$"keeper-v361-{dpi}dpi{suffix}.png"):Path.Combine(tmp,"tab.png");
     view.RenderToPng(file);
     Verify(view,1180,700);
     if(page!=0)continue;
