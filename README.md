@@ -1,12 +1,12 @@
-# StarKeep 3.7.3
+# StarKeep 3.8.0
 
 [StarKeep](https://github.com/Cero-SC/StarKeep) is an independent Windows x64 tray app for Star Citizen LIVE and PTU. It backs up settings, tracks controllers and can repair changed joystick slot assignments during startup. The dashboard and desktop notices use the Starship Delta icon.
 
 ## Install or run portably
 
-1. From [StarKeep releases](https://github.com/Cero-SC/StarKeep/releases), download `StarKeep-3.7.3-Setup.exe` or `StarKeep-3.7.3-portable.zip` and the matching `SHA256SUMS.txt`.
-2. Run `Get-FileHash .\StarKeep-3.7.3-Setup.exe -Algorithm SHA256` in PowerShell, substituting the ZIP filename for a portable installation. Compare the result with the exact filename in the checksum list before continuing.
-3. Exit any previous version using its tray menu. Run Setup as your Windows user. Choose the Desktop and Start Menu shortcuts you want. Setup includes .NET and installs to `%LOCALAPPDATA%\StarKeep\Versions\3.7.3`. It leaves Windows Startup and earlier versions alone.
+1. From [StarKeep releases](https://github.com/Cero-SC/StarKeep/releases), download `StarKeep-3.8.0-Setup.exe` or `StarKeep-3.8.0-portable.zip` and the matching `SHA256SUMS.txt`.
+2. Run `Get-FileHash .\StarKeep-3.8.0-Setup.exe -Algorithm SHA256` in PowerShell, substituting the ZIP filename for a portable installation. Compare the result with the exact filename in the checksum list before continuing.
+3. Exit any previous version using its tray menu. Run Setup as your Windows user. Choose the Desktop and Start Menu shortcuts you want. Setup includes .NET and installs to `%LOCALAPPDATA%\StarKeep\Versions\3.8.0`. It leaves Windows Startup and earlier versions alone.
 4. For portable use, extract the full ZIP to an empty directory. Keep the `Interface` folder beside `StarKeep.exe`. Both editions use the same per-user data folder.
 
 Close the dashboard to leave protection running. Choose **Open StarKeep** or double-click the tray icon to return. **Exit StarKeep** ends monitoring. To uninstall, use **Settings → Apps → Installed apps → StarKeep**. User profiles, backups and previous versions remain available.
@@ -33,11 +33,15 @@ Installed programs, update downloads, interface files, repair journals, lock rec
 
 **Save** records a named revision. **Load** requires the game closed and creates a verified **Backup before install** for the target channel before restoring its settings and shared graphics. Each channel remembers its active named profile independently.
 
+Snapshots include exported characters in `USER\Client\0\CustomCharacters\*.chf` and the channel-root `USER.cfg` when present. Both configuration files must be UTF-8 text without NUL bytes. Only load ZIPs you trust. A checksum verifies consistency but cannot establish who created a profile.
+
+Use **Load → Rename** or **Delete** to manage all revisions of a named profile. **Export** copies a verified ZIP. **Import** validates and saves a separate profile without changing active settings. Name conflicts get a numeric suffix. Safety backups cannot be renamed or deleted here.
+
 **Transfer Settings** supports LIVE ↔ PTU with both channels initialized and the game closed. Confirm the direction and check any controller compatibility warning. StarKeep first saves the target in **Autosave**, then copies the source channel's settings and bindings. Shared graphics and target-only files stay in place.
 
-Each channel has one rolling slot of each safety type. StarKeep verifies the staged ZIP before replacing the previous slot. User-named revisions are retained indefinitely. StarKeep keeps the 20 newest automatic ZIPs under `%LOCALAPPDATA%\StarKeep\Backups`.
+Each channel keeps the five newest **Backup before install** ZIPs and one rolling **Autosave**. StarKeep verifies every staged ZIP before committing it. Older single-slot backups remain available until they age out. User-named revisions are retained indefinitely. StarKeep keeps the 20 newest automatic ZIPs under `%LOCALAPPDATA%\StarKeep\Backups`.
 
-StarKeep captures launch settings separately from repair and waits for stable files at exit. A change notice opens the naming dialog only when you click **Save Profile**. Dismissing it or disabling **Profile change notifications** leaves automatic backups enabled. Optional cloud sync copies verified ZIPs to a local folder. Your sync provider handles uploading.
+StarKeep captures launch settings separately from repair and waits for stable files at exit. Click **Save Profile** on the exit notice to preview changes since launch, including before and after values for attributes, configuration keys and graphics settings. Dismissing it or disabling **Profile change notifications** leaves automatic backups enabled. Optional cloud sync copies verified ZIPs to a local folder. Your sync provider handles uploading.
 
 ## In-app auto-updates
 
@@ -61,4 +65,4 @@ Use PowerShell from the repository root with the local .NET 10 SDK on Windows x6
 
 The source project retains its internal filename and builds `StarKeep.exe`. Tests use synthetic game files, isolated migration folders, a loopback release server and a disposable installation with shortcuts and registry writes disabled. DPI previews are saved to `renders/v370`.
 
-The build produces `artifacts/StarKeep-3.7.3-portable.zip`. The test build packages `artifacts/setup/StarKeep-Setup.exe`. The Windows release workflow stages the versioned installer, portable ZIP and SHA-256 checksums in `dist` and uses the artifact name `starkeep-windows`.
+The build produces `artifacts/StarKeep-3.8.0-portable.zip`. The test build packages `artifacts/setup/StarKeep-Setup.exe`. The Windows release workflow stages the versioned installer, portable ZIP and SHA-256 checksums in `dist` and uses the artifact name `starkeep-windows`.

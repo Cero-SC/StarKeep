@@ -335,13 +335,15 @@ internal sealed class KeeperApp:ApplicationContext {
   }catch{dash.CloudText="Copy pending · local ZIP safe";}
   finally{if(copying)toast.Dismiss();}
  }
- internal static string PreserveLaunch(Layout layout,Store store,Snapshot launch,string channel,byte[] original,bool repaired){
+ internal static string PreserveLaunch(Layout layout,Store store,Snapshot launch,string channel,byte[] original,bool repaired)
+  =>LaunchBaseline(layout,store,launch,channel,original,repaired)?.Signature;
+ static Snapshot LaunchBaseline(Layout layout,Store store,Snapshot launch,string channel,byte[] original,bool repaired){
   if(original!=null)launch.Files[channel+"/USER/Client/0/Profiles/default/actionmaps.xml"]=original;
   if(!launch.Ready(channel))return null;
   if(!File.Exists(layout.Journal)&&store.SaveLaunch(launch,channel))layout.Log("Launch backup verified · "+channel);
   // Only the backup should contain the original slot order.
   var baseline=repaired?store.Read(channel):launch;
-  return baseline.Ready(channel)?baseline.Signature:null;
+  return baseline.Ready(channel)?baseline.Scope(channel):null;
  }
  internal static Snapshot SaveSample(Store store,Snapshot state,bool exiting,out bool saved,string channel=null,string baseline=null){
   saved=store.Save(state);
@@ -349,10 +351,10 @@ internal sealed class KeeperApp:ApplicationContext {
   bool changed=baseline==null?saved:baseline!=state.Scope(channel).Signature;
   return changed?state:null;
  }
- internal static void NotifyExit(Layout layout,Toast banner,string channel,string active,int changes,Action<SaveProfileDialog> show){
+ internal static void NotifyExit(Layout layout,Toast banner,string channel,string active,int changes,Action<SaveProfileDialog> show,string[] diff=null){
   if(changes<=0||!layout.NotifyChanges)return;
   banner.Changed(channel,active,()=>{
-   using var dialog=new SaveProfileDialog(channel,_=>active,changes);
+   using var dialog=new SaveProfileDialog(channel,_=>active,changes,diff:diff);
    show(dialog);
   });
  }
@@ -381,7 +383,12 @@ internal sealed class KeeperApp:ApplicationContext {
    Check(!closing&&!monitoring&&!repairing&&!dash.InGame&&!File.Exists(l.Journal),"Resolve recovery and close the game first.");
   }
   Idle();
-  using var dialog=new LoadProfileDialog(store.Profiles(),dash.Channel){Icon=appIcon};
+  var actions=new ProfileLibraryActions(store.Profiles,
+   (item,name)=>{Idle();var result=store.RenameProfile(item,name);Refresh();return result;},
+   item=>{Idle();store.DeleteProfile(item);Refresh();},
+   (item,path)=>{Idle();store.ExportProfile(item,path);},
+   path=>{Idle();var result=store.ImportProfile(path);Refresh();return result;});
+  using var dialog=new LoadProfileDialog(store.Profiles(),dash.Channel,actions:actions){Icon=appIcon};
   if(dialog.ShowDialog(dash.Visible?dash:null)!=DialogResult.OK||closing)return;
   store.LoadNamed(dialog.Selected,Idle);
   dash.Channel=dialog.Selected.Stamp.Channel;
@@ -410,7 +417,7 @@ internal sealed class KeeperApp:ApplicationContext {
  async Task Monitor(Session game){
   StopUpdateForGame();
   monitoring=true;
-  Snapshot offer=null;string exitZip=null;
+  Snapshot offer=null,launchScoped=null;string exitZip=null;
   int changed=0;
   dash.InGame=true;dash.GameChannel=game.Channel;
   if(dash.Channel!=game.Channel){
@@ -440,7 +447,8 @@ internal sealed class KeeperApp:ApplicationContext {
    try{
     var launch=await capture;
     if(closing)return;
-    baseline=PreserveLaunch(l,store,launch,channel,game.OriginalBindings,game.LastRepairSummary!=null);
+    launchScoped=LaunchBaseline(l,store,launch,channel,game.OriginalBindings,game.LastRepairSummary!=null);
+    baseline=launchScoped?.Signature;
    }catch(Exception e){l.Log("Launch backup unavailable: "+e.Message);}
    var stable=new Stability();bool started=false,exiting=false;long endBy=0;
    while(!ct.IsCancellationRequested){
@@ -457,6 +465,7 @@ internal sealed class KeeperApp:ApplicationContext {
      if(stable.Accept(state,game.Channel,exiting?3:2)){
       if(exiting && Session.Any())throw new IOException("New game session");
       var scoped=state.Scope(channel);
+      launchScoped??=scoped;
       baseline??=scoped.Signature;
       offer=SaveSample(store,state,exiting,out bool saved,channel,baseline);
       Copy(channel,true);dash.Status=saved?"Profile saved":"Profile up to date";
@@ -496,7 +505,7 @@ internal sealed class KeeperApp:ApplicationContext {
     if(!closing&&!monitoring&&!Session.Any()&&exitZip!=null&&store.Latest==exitZip)
      NotifyExit(l,toast,game.Channel,store.Active(game.Channel),changed,dialog=>{
       if(!closing&&!monitoring&&!Session.Any()&&store.Latest==exitZip)ShowSave(dialog,offer);
-     });
+     },Store.DiffSummary(launchScoped,offer,game.Channel));
    }catch(OperationCanceledException){}catch(Exception ex){l.Log("Exit prompt skipped: "+ex.Message);}
   }
  }

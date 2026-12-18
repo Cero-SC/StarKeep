@@ -39,6 +39,7 @@ partial class Tests{
  RenderCropTests(tmp);
  MigrationTests(tmp);
  RestoreRollbackTests(tmp,Orig);
+ ProfileLibraryTests(tmp,Orig);
  UpdaterTests(tmp);
  AuditTests(tmp,l,store,ids,Orig);
  SessionTests(tmp,Orig);
@@ -416,8 +417,8 @@ partial class Tests{
   var assembly=typeof(KeeperDashboard).Assembly;
   var version=System.Diagnostics.FileVersionInfo.GetVersionInfo(assembly.Location);
   Check(assembly.GetName().Name=="StarKeep"&&view.Text=="StarKeep"&&Tree(view).Any(c=>c is Label&&c.Text=="StarKeep"),"StarKeep title and assembly");
-  Check(assembly.GetName().Version==new Version(3,7,3,0)&&version.FileVersion=="3.7.3.0"&&
-   version.ProductVersion=="3.7.3"&&KeeperDashboard.Release=="3.7.3","release metadata");
+  Check(assembly.GetName().Version==new Version(3,8,0,0)&&version.FileVersion=="3.8.0.0"&&
+   version.ProductVersion=="3.8.0"&&KeeperDashboard.Release=="3.8.0","release metadata");
   var brand=(PictureBox)view.Controls.Find("brand",true).Single();
   using var png=new Bitmap(Path.Combine(dir,"logo.png"));
   Check(png.Width>=256&&brand.Image is Bitmap loaded&&loaded.Size==png.Size&&view.Icon!=null,"brand PNG");
@@ -453,7 +454,7 @@ partial class Tests{
   g.TextRenderingHint=System.Drawing.Text.TextRenderingHint.AntiAliasGridFit;
   g.Clear(Color.FromArgb(17,38,59));
   g.DrawString("StarKeep   /   Starship Delta",heading,Brushes.White,28,20);
-  g.DrawString("v3.7.3     ·     ICO at 100%",label,muted,952,29);
+  g.DrawString("v3.8.0     ·     ICO at 100%",label,muted,952,29);
   g.FillRectangle(light,0,78,1180,316);
   g.FillRectangle(dark,0,394,1180,316);
   int[] sizes=[16,24,32,48,64,128,256];
@@ -481,7 +482,7 @@ partial class Tests{
   g.DrawString("StarKeep title bar   /   96 DPI",label,muted,28,734);
   g.DrawImage(title,new Rectangle(0,772,1180,58),new Rectangle(0,0,1180,58),GraphicsUnit.Pixel);
   sheet.Save(Path.Combine(output,"starship-delta-preview.png"),System.Drawing.Imaging.ImageFormat.Png);
-  Console.WriteLine("PASS v3.7.3 metadata, seven PNG-compressed ICO frames, transparent corners, opaque ring and delta, brand PNG and fallback");
+  Console.WriteLine("PASS v3.8.0 metadata, seven PNG-compressed ICO frames, transparent corners, opaque ring and delta, brand PNG and fallback");
  }
  static void RestoreRollbackTests(string tmp,Func<string,byte[]> original){
   string root=Path.Combine(tmp,"rollback");
@@ -540,7 +541,7 @@ partial class Tests{
   using var load=new LoadProfileDialog([],"LIVE");
   using var toast=new Toast(offscreen:true);
   _=toast.Card.Handle;
-  var dialogs=new (ProfileDialog dialog,int width,int height)[]{(save,500,296),(exitSave,500,296),(load,740,494)};
+  var dialogs=new (ProfileDialog dialog,int width,int height)[]{(save,500,296),(exitSave,500,296),(load,740,532)};
   foreach(var (dialog,width,height) in dialogs){
    _=dialog.Handle;
    var owner=new Rectangle(-3500,-120,2065,1225);
@@ -554,7 +555,7 @@ partial class Tests{
    dialog.PositionWithin(new Rectangle(secondary.X-100,secondary.Y-100,200,200),secondary,168);
    Check(dialog.Location==secondary.Location,"top-left dialog clamp");
   }
-  Console.WriteLine("PASS 168 DPI owner centering and edge clamps, manual/exit Save 875x518, Load 1295x864");
+  Console.WriteLine("PASS 168 DPI owner centering and edge clamps, manual/exit Save 875x518, Load 1295x931");
   using var actual=new KeeperDashboard{ShowInTaskbar=false};
   actual.PositionOnActiveMonitor();
   Console.WriteLine($"Hidden cursor-monitor placement: {actual.CurrentDpi} DPI, {actual.Bounds}");
@@ -680,7 +681,7 @@ partial class Tests{
    if(suffix=="-return")continue;
    save.ApplyDpiMetrics(dpi);load.ApplyDpiMetrics(dpi);toast.ApplyDpiMetrics(dpi);
    save.RenderToPng(Path.Combine(tmp,"switch-save.png"));Verify(save,500,296);
-   load.RenderToPng(Path.Combine(tmp,"switch-load.png"));Verify(load,740,494);
+   load.RenderToPng(Path.Combine(tmp,"switch-load.png"));Verify(load,740,532);
    toast.RenderToPng(Path.Combine(tmp,"switch-toast.png"));Verify(toast.Card,452,84);
    Check(save.ProfileName=="Ace Wing"&&load.Selected.Stamp.Name=="Ace Wing","DPI selection");
    VerifyPaint(save,dpi);VerifyPaint(load,dpi);VerifyPaint(toast.Card,dpi);

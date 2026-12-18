@@ -73,7 +73,7 @@ partial class Tests {
    Write(l.Profile(channel),corrected);
   }
   Console.WriteLine("PASS LIVE and PTU pre-repair ZIP, silent repair-only exit, and genuine in-session binding changes");
-  NamedProfile Slot(string channel,string name)=>store.Profiles().Single(x=>x.Stamp.Channel==channel&&x.Stamp.Name==name&&x.Stamp.Safety);
+  NamedProfile Slot(string channel,string name)=>store.Profiles().First(x=>x.Stamp.Channel==channel&&x.Stamp.Name==name&&x.Stamp.Safety);
   void Load(string ch)=>store.LoadNamed(store.Profiles().Single(p=>p.Stamp.Channel==ch&&p.Stamp.Name=="Pilot"),Idle);
   store.SaveNamed(store.Read(),"Autosave","PTU");
   store.SaveNamed(store.Read(),"Backup before install","LIVE");
@@ -83,10 +83,10 @@ partial class Tests {
   Load("LIVE");var first=Slot("LIVE",install);
   Text(Cfg("LIVE"),"second");var before=store.Read("LIVE");
   Load("LIVE");var second=Slot("LIVE",install);
-  Check(first.FilePath==second.FilePath&&first.ZipHash!=second.ZipHash&&store.Open(second.FilePath).Signature==before.Signature&&Digest(other.FilePath)==other.ZipHash,"rolling install");
+  Check(first.FilePath!=second.FilePath&&Digest(first.FilePath)==first.ZipHash&&first.ZipHash!=second.ZipHash&&store.Open(second.FilePath).Signature==before.Signature&&Digest(other.FilePath)==other.ZipHash,"versioned install");
   store.LoadNamed(second,Idle);
   Check(File.ReadAllText(Cfg("LIVE"))=="second"&&Slot("LIVE",install).ZipHash!=second.ZipHash,"self rotation");
-  Console.WriteLine("PASS rolling pre-install slot, self rotation, channel isolation and user name collisions");
+  Console.WriteLine("PASS versioned pre-install slots, self rotation, channel isolation and user name collisions");
   var order=Bindings.Order(original("PTU")).Reverse().ToArray();
   Write(l.Profile("PTU"),Bindings.Map(original("PTU"),order));
   var plan=store.PlanTransfer("LIVE",Idle);
@@ -121,7 +121,7 @@ partial class Tests {
    Check(store.Save(sample)&&!store.Save(sample),"automatic dedup");recent.Add(store.Latest);
   }
   Check(Directory.GetFiles(l.Backups,"SC-Profiles-*.zip").ToHashSet().SetEquals(recent.TakeLast(20))&&users.All(e=>Digest(e.Key)==e.Value),"ZIP retention");
-  Check(store.Profiles().Count(x=>x.Stamp.Safety)==4,"rolling slots");
+  Check(store.Profiles().Count(x=>x.Stamp.Safety)==6,"per-channel safety slots");
   string folder=Path.Combine(l.Backups,"BindingGuard");
   BindingGuard.Lock(l,"retain",Idle);
   var active=BindingGuard.Owned(l);
@@ -137,8 +137,10 @@ partial class Tests {
   using var toast=new Toast(true,96);
   int opened=0;
   void Notify(int changes)=>KeeperApp.NotifyExit(l,toast,"LIVE","Pilot",changes,d=>{
-   Check(!toast.Visible&&d.ProfileName=="Pilot"&&d.Channel=="LIVE","wrong profile prompt");opened++;
-  });
+   Check(!toast.Visible&&d.ProfileName=="Pilot"&&d.Channel=="LIVE","wrong profile prompt");
+   Check(d.Controls.OfType<TextBox>().Single(x=>x.Multiline).Text=="Updated actionmaps.xml","exit diff lost");
+   opened++;
+  },["Updated actionmaps.xml"]);
   void Click(int x,int y){
    typeof(KeeperNotice).GetMethod("OnMouseClick",BindingFlags.Instance|BindingFlags.NonPublic).Invoke(toast.Card,
     [new MouseEventArgs(MouseButtons.Left,1,x*toast.Card.Width/560,y*toast.Card.Height/164,0)]);

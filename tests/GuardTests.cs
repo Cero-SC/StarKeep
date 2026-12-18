@@ -202,7 +202,7 @@ partial class Tests {
     dashboard.Navigate(page);
     dashboard.RenderToPng(Output(page==0?"dashboard-live":"settings"));ValidateTree(dashboard);
     if(page==1){
-     dashboard.AvailableUpdateVersion="3.8.0";dashboard.UpdateStatus="Update available · v3.8.0";
+     dashboard.AvailableUpdateVersion="3.9.0";dashboard.UpdateStatus="Update available · v3.9.0";
      dashboard.Render();dashboard.RenderToPng(Output("settings-update-ready"));ValidateTree(dashboard);
      dashboard.AvailableUpdateVersion=dashboard.UpdateStatus="";dashboard.Render();
     }
