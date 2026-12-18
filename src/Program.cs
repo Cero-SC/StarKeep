@@ -44,11 +44,78 @@ internal sealed class KeeperApp:ApplicationContext {
  internal readonly KeeperDashboard dash=new();
  readonly Toast toast;
  readonly bool testing;
+ readonly Timer updateTimer=new(){Interval=12000};
+ readonly Updater updater;
+ Updater.Release available;
+ readonly HashSet<Version> announced=new();
+ CancellationTokenSource updateRequest;
+ bool UpdateBusy=>dash.Updating||dash.CheckingUpdates;
+ bool SessionBusy=>monitoring||repairing||dash.InGame;
+ void StopUpdateForGame(){
+  updateRequest?.Cancel();
+  if(toast.Card.ActionLabel=="Update Now"||dash.Updating&&toast.Busy)toast.Dismiss();
+ }
+ void UpdateIdle(){
+  Check(!closing&&!SessionBusy&&!dash.Pending&&!File.Exists(l.Journal),"Close the game and finish recovery first.");
+  Check(!Application.OpenForms.Cast<Form>().Any(f=>f.Modal),"Close open dialogs before updating.");
+  Session.Idle();
+ }
+ async Task RunUpdate(bool apply,bool automatic=false){
+  if(testing||closing||UpdateBusy||SessionBusy||automatic&&!l.AutoUpdateCheck)return;
+  if(automatic&&Application.OpenForms.Cast<Form>().Any(f=>f.Modal))return;
+  using var request=CancellationTokenSource.CreateLinkedTokenSource(shutdown.Token);
+  updateRequest=request;
+  try{
+   UpdateIdle();
+   dash.Updating=apply;dash.CheckingUpdates=!apply;
+   if(apply){
+    var release=available;
+    Check(release!=null,"Check for updates first.");
+    dash.UpdateStatus=$"Downloading v{release.Version}…";dash.Render();
+    toast.Show("Downloading update","Verifying the installer before restart",true);
+    var file=await updater.DownloadAsync(release,request.Token);
+    if(disposed!=0||closing)return;
+    request.Token.ThrowIfCancellationRequested();
+    UpdateIdle();
+    updater.Launch(release,file);
+    CancelShutdown();ExitThread();
+   }else{
+    if(!automatic)dash.UpdateStatus="Checking…";
+    dash.Render();
+    var release=await updater.CheckAsync(request.Token);
+    if(disposed!=0||closing)return;
+    request.Token.ThrowIfCancellationRequested();
+    UpdateIdle();
+    available=release;
+    dash.AvailableUpdateVersion=release?.Version.ToString()??"";
+    dash.UpdateStatus=release==null?$"Up to date (v{KeeperDashboard.Release})":$"Update available · v{release.Version}";
+    if(release!=null&&(!automatic||l.AutoUpdateCheck)&&!toast.Card.Prompt){
+     bool firstAnnouncement=announced.Add(release.Version);
+     if(!automatic||firstAnnouncement)
+      toast.UpdateAvailable(dash.AvailableUpdateVersion,()=>Command("update-apply"));
+    }
+   }
+  }catch(Exception ex){
+   if(disposed!=0||closing)return;
+   l.Log("Updater: "+ex.Message);
+   if(!automatic)dash.UpdateStatus=request.IsCancellationRequested?"Update paused":apply?"Update failed · retry":"Update check unavailable";
+   if(apply&&toast.Busy&&!SessionBusy)toast.Dismiss();
+   if(apply&&!SessionBusy&&!request.IsCancellationRequested&&!Session.Any())
+    toast.Show("Update failed",ex is InvalidDataException?ex.Message:"Check your connection and try again.",false,true);
+  }finally{
+   updateRequest=null;
+   if(disposed==0&&!closing){
+    dash.Updating=dash.CheckingUpdates=false;
+    dash.Render();
+   }
+  }
+ }
  readonly Timer presence=new(){Interval=1000};
  bool monitoring;
  int disposed,cancelled;
  internal void SetPresence(RunningApps apps){
   if(dash.LauncherOpen==apps.Launcher&&dash.InGame==apps.Game)return;
+  if(apps.Game&&!dash.InGame)StopUpdateForGame();
   dash.LauncherOpen=apps.Launcher;dash.InGame=apps.Game;
   if(!apps.Game)dash.GameChannel="";
   if(dash.Running)dash.Waiting=false;
@@ -90,6 +157,8 @@ internal sealed class KeeperApp:ApplicationContext {
  long lastProbe;
  internal KeeperApp(Layout paths,bool testing=false){
   this.testing=testing;toast=new(testing);
+  updater=new(paths,UpdateIdle);
+  dash.AutoUpdateCheck=paths.AutoUpdateCheck;
   l=paths;store=new(l);string ui=Path.Combine(AppContext.BaseDirectory,"Interface");
   string iconPath=Path.Combine(ui,"Keeper.ico");
   appIcon=new Icon(iconPath,SystemInformation.IconSize);
@@ -116,11 +185,17 @@ internal sealed class KeeperApp:ApplicationContext {
   Add("Unlock Bindings","unlock");Add("Restore Previous Binds","previous");
   Add("Save profile…","save");Add("Load profile…","load");Add("Open local backups","folder");Add("Restore a snapshot…","restore");
   Add("Choose library folder…","library");
-  Add("Recover interrupted repair","recovery");Add("Past exports","exports");Add("Choose cloud folder…","cloud");Add("Turn off cloud copy","off");Add("Exit Keeper","quit");
+  Add("Recover interrupted repair","recovery");Add("Past exports","exports");Add("Choose cloud folder…","cloud");Add("Turn off cloud copy","off");
+  Add("Check for Updates","update-check");Add("Exit Keeper","quit");
   menu.Opening+=(_,_)=>{Poll();foreach(ToolStripMenuItem item in menu.Items){
+   if(item.Name is "update-check" or "update-apply"){
+    item.Name=available==null?"update-check":"update-apply";
+    item.Text=available==null?"Check for Updates":$"Install Update (v{available.Version})";
+   }
    if(item.Name=="play")item.Text=dash.Running?"Running":"Play via RSI Launcher";
    item.Checked=item.Name switch{"watch"=>dash.Armed,"guard"=>dash.GuardEnabled,"lock"=>dash.LockOnMismatch,"auto"=>dash.AutoFix,"windows"=>dash.WindowsWatch,_=>false};
    item.Enabled=item.Name switch{
+    "update-check" or "update-apply"=>!SessionBusy&&!UpdateBusy&&!dash.Pending,
     "play"=>!dash.Running&&!dash.Pending,
     "previous"=>dash.HasPrevious&&!dash.InGame&&!monitoring&&!dash.Pending,
     "unlock"=>dash.Locked&&!repairing,
@@ -131,6 +206,12 @@ internal sealed class KeeperApp:ApplicationContext {
   }};
   tray.Icon=trayIcon;tray.Text="SC Settings Keeper "+KeeperDashboard.Release;tray.ContextMenuStrip=menu;tray.DoubleClick+=(_,_)=>Command("open");
   if(!testing){
+   Updater.Cleanup(l);
+   updateTimer.Tick+=(_,_)=>{
+    updateTimer.Interval=6*60*60*1000;
+    _=RunUpdate(false,true);
+   };
+   updateTimer.Start();
    ReleaseIdle("startup");
    presence.Tick+=(_,_)=>{
     var apps=RunningApps.Read();
@@ -143,7 +224,7 @@ internal sealed class KeeperApp:ApplicationContext {
    Open();l.Log("v"+KeeperDashboard.Release+" started PID="+Environment.ProcessId);
   }
  }
- void Add(string text,string command){var item=new ToolStripMenuItem(text){Name=command};item.Click+=(_,_)=>Command(command);menu.Items.Add(item);}
+ void Add(string text,string command){var item=new ToolStripMenuItem(text){Name=command};item.Click+=(_,_)=>Command(item.Name);menu.Items.Add(item);}
  void Post(Action a){try{if(!closing && dash.IsHandleCreated)dash.BeginInvoke((Action)(()=>{if(!closing)a();}));}catch(InvalidOperationException){}}
  void Power(object sender,PowerModeChangedEventArgs e){if(e.Mode==PowerModes.Resume)Post(()=>{signals?.Dispose();signals=null;Watch();Inventory();Probe(false);});}
  void Open(){
@@ -283,6 +364,7 @@ internal sealed class KeeperApp:ApplicationContext {
   Copy();Inventory();toast.Show("Profile loaded",dialog.Selected.Stamp.Name);
  }
  async Task Monitor(Session game){
+  StopUpdateForGame();
   monitoring=true;
   Snapshot offer=null;string exitZip=null;
   int changed=0;
@@ -411,6 +493,11 @@ internal sealed class KeeperApp:ApplicationContext {
   if(testing&&TestRoute!=null){TestRoute(id);return;}
   try{
    switch(id){
+    case "autoupdate":
+     if(l.AutoUpdateCheck)Text(l.NoAutoUpdate,"off");else File.Delete(l.NoAutoUpdate);
+     dash.AutoUpdateCheck=l.AutoUpdateCheck;break;
+    case "update-check":case "update-apply":
+     _=RunUpdate(id=="update-apply");break;
     case "history":case "channel":break;
     case "open":Open();break;
     case "watch":Arm(!dash.Armed);break;
@@ -511,7 +598,7 @@ internal sealed class KeeperApp:ApplicationContext {
  }
  protected override void Dispose(bool disposing){
   if(Interlocked.Exchange(ref disposed,1)!=0){base.Dispose(disposing);return;}
-  if(disposing){CancelShutdown();presence.Dispose();SystemEvents.PowerModeChanged-=Power;signals?.Dispose();events?.Dispose();
+  if(disposing){CancelShutdown();updateTimer.Dispose();updater.Dispose();presence.Dispose();SystemEvents.PowerModeChanged-=Power;signals?.Dispose();events?.Dispose();
    tray.Visible=false;tray.Dispose();menu.Dispose();retry.Dispose();devices.Dispose();fallback.Dispose();toast.Dispose();dash.Dispose();trayIcon.Dispose();appIcon.Dispose();shutdown.Dispose();}
   base.Dispose(disposing);
  }

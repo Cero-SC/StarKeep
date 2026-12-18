@@ -24,6 +24,9 @@ internal sealed record Layout(string Home,string Base,string Graphics) {
  public bool Rebind=>GuardEnabled&&!File.Exists(Pause);
  public bool Protect=>GuardEnabled&&!File.Exists(NoLock);
  public string Pause=>Path.Combine(Home,"pause-auto-rebind");
+ public string Updates=>Path.Combine(Home,"Updates");
+ public string NoAutoUpdate=>Path.Combine(Home,"disable-auto-update-check");
+ public bool AutoUpdateCheck=>!File.Exists(NoAutoUpdate);
  public string NoNotify=>Path.Combine(Home,"disable-profile-change-notify");
  public bool NotifyChanges=>!File.Exists(NoNotify);
  public bool BothInstalled=>File.Exists(Profile("LIVE"))&&File.Exists(Profile("PTU"));

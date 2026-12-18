@@ -24,7 +24,7 @@ internal static class HiddenRender {
 
 public sealed class KeeperNotice : Form {
  internal bool Busy,Warning;
- internal string ChangedTitle,ChangedDetail;
+ internal string ChangedTitle,ChangedDetail,ActionLabel;
  internal Action<bool> Choice;
  internal bool Prompt=>Choice!=null;
  int LogicalWidth=>Prompt?560:452;
@@ -59,7 +59,7 @@ public sealed class KeeperNotice : Form {
   bounds.FormatFlags=StringFormatFlags.LineLimit;
   g.DrawString(ChangedDetail,text,muted,new RectangleF(22,48,516,56),bounds);
   g.FillRectangle(cyan,SaveArea);
-  g.DrawString("Save Profile",button,ink,SaveArea,center);
+  g.DrawString(string.IsNullOrEmpty(ActionLabel)?"Save Profile":ActionLabel,button,ink,SaveArea,center);
   g.DrawString("×",title,muted,CloseArea,center);
  }
  protected override bool ShowWithoutActivation=>true;
@@ -231,10 +231,13 @@ internal sealed class Toast : IDisposable {
   LastTick=now;
   if(remaining<=0)Dismiss();
  }
- internal void Changed(string channel,string active,Action save){
+ internal void Changed(string channel,string active,Action save)=>
+  Prompt(channel+" settings changed",$"Click Save Profile to update \"{active}\" or save new",null,save);
+ internal void UpdateAvailable(string version,Action apply)=>
+  Prompt("Update available · v"+version,$"Click Update Now to install v{version} automatically.","Update Now",apply);
+ void Prompt(string heading,string description,string action,Action save){
   Dismiss();
-  Card.ChangedTitle=channel+" settings changed";
-  Card.ChangedDetail=$"Click Save Profile to update \"{active}\" or save new";
+  Card.ChangedTitle=heading;Card.ChangedDetail=description;Card.ActionLabel=action;
   Card.Choice=accepted=>{Dismiss();if(accepted)save();};
   foreach(Control c in Card.Controls)c.Visible=false;
   Card.Busy=Card.Warning=false;
@@ -262,7 +265,7 @@ internal sealed class Toast : IDisposable {
   timer.Stop();rendered=false;
   if(Card.Visible)Card.Hide();
   if(Card.Prompt){
-   Card.Choice=null;Card.Cursor=Cursors.Default;
+   Card.Choice=null;Card.ActionLabel=null;Card.Cursor=Cursors.Default;
    foreach(Control c in Card.Controls)c.Visible=true;
    ApplyDpiMetrics(Card.PreviewDpi??Card.DeviceDpi);
   }

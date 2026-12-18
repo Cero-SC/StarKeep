@@ -157,7 +157,7 @@ partial class Tests {
  }
 
  static void HubPreviews(Layout l,KeeperPads.Device[] twins,string tmp){
-  string folder=Directory.CreateDirectory(Path.Combine("renders","v350")).FullName;
+  string folder=Directory.CreateDirectory(Path.Combine("renders","v360")).FullName;
   KeeperPads.Device[] current=[twins[0],twins[2],new(){name="Auxiliary throttle",instance=Guid.NewGuid(),product=Guid.NewGuid()}];
   var slots=ControllerHubDialog.ListSlots(Devices.Registered(l),current);
   Check(slots.Select(x=>x.Status).SequenceEqual(new[]{"Connected","Missing","Order Shifted","Unregistered"}),"live hub statuses");
@@ -184,7 +184,12 @@ partial class Tests {
    dashboard.PreviewDpi=dpi;dashboard.ApplyDpiMetrics(dpi);
    foreach(int page in new[]{0,1}){
     dashboard.Navigate(page);
-    dashboard.RenderToPng(Output(page==0?"dashboard":"settings"));ValidateTree(dashboard);
+    dashboard.RenderToPng(Output(page==0?"dashboard-live":"settings"));ValidateTree(dashboard);
+    if(page==1){
+     dashboard.AvailableUpdateVersion="3.7.0";dashboard.UpdateStatus="Update available · v3.7.0";
+     dashboard.Render();dashboard.RenderToPng(Output("settings-update-ready"));ValidateTree(dashboard);
+     dashboard.AvailableUpdateVersion=dashboard.UpdateStatus="";dashboard.Render();
+    }
     PaintRegression(dashboard,dpi);
    }
   }

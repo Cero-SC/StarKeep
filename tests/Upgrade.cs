@@ -120,7 +120,11 @@ partial class Tests {
    Check(libraryPath.AutoEllipsis&&libraryPath.Text==root&&tips.GetToolTip(libraryPath)==root,"library path and tooltip");
   }
   Click("chkAuto","auto");Click("chkGuard","guard");Click("chkWindows","windows");
-  Click("chkNotify","notify");
+  Click("chkNotify","notify");Click("chkAutoupdate","autoupdate");
+  Click("update-check","update-check");
+  dash.AvailableUpdateVersion="3.7.0";dash.Render();
+  Click("update-apply","update-apply");
+  dash.AvailableUpdateVersion="";dash.Render();
   var transfer=controls.Single(c=>c.Name=="transfer");
   dash.Pending=false;dash.CanTransfer=true;dash.Render();Check(transfer.Enabled,"transfer disabled");
   Click("transfer","transfer");dash.InGame=true;dash.Render();Check(!transfer.Enabled,"transfer during game");
@@ -135,12 +139,12 @@ partial class Tests {
   Click("minimize");Check(dash.WindowState==FormWindowState.Minimized,"minimize");
   Click("close");Check(!dash.Visible&&!dash.IsDisposed,"tray close");
   Check(tested.SetEquals(controls),"untested control");
-  var commands="open play watch guard lock hub previous unlock refresh windows auto save load folder restore library recovery exports cloud off quit".Split(' ');
+  var commands="open play watch guard lock hub previous unlock refresh windows auto save load folder restore library recovery exports cloud off update-check quit".Split(' ');
   Check(commands.Order().SequenceEqual(app.MenuCommands.Select(i=>i.Name).Order()),"tray command coverage");
   foreach(var item in app.MenuCommands){routed=null;item.PerformClick();Check(item.Name==routed,"tray command "+item.Name);}
   using(var events=new KeeperEvents(dash,()=>{},()=>{},[],"Keeper-Test-"+Guid.NewGuid().ToString("N"))){}
   Console.WriteLine($"PASS {tested.Count} dashboard controls, {commands.Length} tray command routes, handoff disposal");
-  var folder=Directory.CreateDirectory(Path.Combine("renders","v330")).FullName;
+  var folder=Directory.CreateDirectory(Path.Combine("renders","v360")).FullName;
   using var toast=new Toast(true,96);
   Styles(toast.Card,0x08000088);
   foreach(var state in new[]{"busy","success","warning"}){
@@ -170,19 +174,25 @@ partial class Tests {
  static void SetupTest(string tmp){
   string sandbox=Path.Combine(tmp,"install sandbox");
   string exe=Path.GetFullPath(Path.Combine(AppContext.BaseDirectory,"../../../../../artifacts/setup/SCSettingsKeeper-Setup.exe"));
-  void Execute(bool remove,string error=null,bool missing=false){
+  int exitedPid=0;
+  void Execute(bool remove,string error=null,bool missing=false,string pid=null){
    var psi=new ProcessStartInfo(exe){UseShellExecute=false,WorkingDirectory=tmp,RedirectStandardError=true};
    psi.Environment["DOTNET_BUNDLE_EXTRACT_BASE_DIR"]=Path.Combine(tmp,"bundles");
    foreach(string arg in new[]{"--no-shortcuts","--no-registry","--quiet","--install-dir"})psi.ArgumentList.Add(arg);
    if(!missing)psi.ArgumentList.Add(sandbox);
    if(remove)psi.ArgumentList.Add("--uninstall");
+   if(pid!=null){
+    psi.ArgumentList.Add("--wait-pid");
+    if(pid.Length>0)psi.ArgumentList.Add(pid);
+   }
    using var proc=Process.Start(psi);
    Check(proc.WaitForExit(90000),"sandbox installer timeout");
+   exitedPid=proc.Id;
    var diagnostic=proc.StandardError.ReadToEnd();
    Check(error==null?proc.ExitCode==0:proc.ExitCode==1&&diagnostic.Contains(error),"sandbox installer "+remove+" "+diagnostic);
   }
   Execute(false,"Missing directory for --install-dir",true);
-  using var portable=ZipFile.OpenRead(Path.Combine(Path.GetDirectoryName(exe),"..","SCSettingsKeeper-3.5.0-portable.zip"));
+  using var portable=ZipFile.OpenRead(Path.Combine(Path.GetDirectoryName(exe),"..","SCSettingsKeeper-3.6.0-portable.zip"));
   Check(portable.Entries.Count==4,"portable payload");
   var conflict=Path.Combine(sandbox,portable.Entries.Last().FullName);
   Text(conflict,"existing content");
@@ -190,7 +200,9 @@ partial class Tests {
   Check(File.ReadAllText(conflict)=="existing content"&&portable.Entries.SkipLast(1).All(e=>!File.Exists(Path.Combine(sandbox,e.FullName))),"install rollback");
   File.Delete(conflict);
   Console.WriteLine("PASS missing --install-dir diagnostic, failed install rollback and pre-existing file preservation");
-  Execute(false);
+  foreach(string pid in new[]{"","0","-1","invalid","2147483648"})Execute(false,"positive PID",pid:pid);
+  Execute(false,pid:exitedPid.ToString());
+  Console.WriteLine("PASS quiet sandbox install with exited PID and refusal of 5 invalid or missing wait PIDs");
   foreach(var entry in portable.Entries){
    using var stream=entry.Open();
    Check(Digest(Path.Combine(sandbox,entry.FullName))==Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(stream)),"installed file "+entry.Name);

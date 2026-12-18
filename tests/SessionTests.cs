@@ -92,7 +92,7 @@ partial class Tests {
   }finally{BindingGuard.Unlock(l,"exit");}
   Check(Directory.GetDirectories(folder).Length==10,"guard retention");
   Console.WriteLine("PASS newest 20 automatic ZIPs, all named revisions, newest 10 guard groups plus active locks");
-  string output=Directory.CreateDirectory(Path.Combine("renders","v350")).FullName;
+  string output=Directory.CreateDirectory(Path.Combine("renders","v360")).FullName;
   using var dialog=new TransferDialog(plan,ch=>store.PlanTransfer(ch,Idle),96);
   using var toast=new Toast(true,96);
   int opened=0;

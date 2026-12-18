@@ -4,6 +4,8 @@ using System.Runtime.InteropServices;
 public sealed class KeeperDashboard : Form {
  public event EventHandler InventoryChanged;
  public event Action<string> Command;
+ public bool AutoUpdateCheck=true,CheckingUpdates,Updating;
+ public string AvailableUpdateVersion="",UpdateStatus="";
  public bool NotifyChanges=true,CanTransfer;
  public bool GuardEnabled=true,LockOnMismatch=true,Locked,HasPrevious,Repairing;
  public bool Armed,InGame,LauncherOpen,Waiting,AutoFix,Cloud,WindowsWatch,Pending,CopyProblem;
@@ -350,7 +352,7 @@ public sealed class KeeperDashboard : Form {
   b.FlatAppearance.BorderColor=Ink(0x39536e);
   b.FlatAppearance.MouseOverBackColor=Ink(0x264463);
   b.FlatAppearance.MouseDownBackColor=Ink(0x345a79);
-  b.Click+=(_,_)=>Command?.Invoke(id=="file"?"file"+((ListBox)b.Tag).SelectedIndex:id);
+  b.Click+=(_,_)=>Command?.Invoke(id=="file"?"file"+((ListBox)b.Tag).SelectedIndex:b.Name);
   return b;
  }
  internal void Navigate(int page){
@@ -537,16 +539,18 @@ public sealed class KeeperDashboard : Form {
   return name.Length==0?Path.GetPathRoot(path)??path:name;
  }
  Grid Settings(){
-  var panel=Table([1],[-38,1,1,1,1,1,1,-46,-38,-46,-38],true);
+  var panel=Table([1],[-34,1,1,1,1,1,1,-40,-42,-36,-42,-36],true);
   panel.Put(Caption("Settings",20));
+  var notices=Table([1,1],[1]);panel.Put(notices,0,6);
   void Toggle(int row,string text,string id,Func<bool> value){
-   var c=new CheckBox{Name="chk"+char.ToUpperInvariant(id[0])+id[1..],Text=text,Checked=value(),AutoCheck=false,Font=Face(15),
+   var c=new CheckBox{Name="chk"+char.ToUpperInvariant(id[0])+id[1..],Text=text,Checked=value(),AutoCheck=false,Font=Face(15),Margin=new Padding(S(3),S(1),S(3),S(1)),
     Dock=DockStyle.Fill,BackColor=Ink(0x081524),UseMnemonic=false};
    bindings.Add(()=>{
     if(c.Checked!=value())c.Checked=value();
-    Enable(c,(!InGame&&!Repairing||id is "windows" or "notify")&&(id is not ("auto" or "lock")||GuardEnabled));
+    Enable(c,(!InGame&&!Repairing||id is "windows" or "notify" or "autoupdate")&&(id is not ("auto" or "lock")||GuardEnabled));
    });
-   c.Click+=(_,_)=>Command?.Invoke(id);panel.Put(c,0,row);
+   c.Click+=(_,_)=>Command?.Invoke(id);
+   if(row==6)notices.Put(c,id=="notify"?0:1);else panel.Put(c,0,row);
   }
   Toggle(1,"Binding Guard","guard",()=>GuardEnabled);
   Toggle(2,"    Auto-Rebinding","auto",()=>AutoFix);
@@ -554,18 +558,33 @@ public sealed class KeeperDashboard : Form {
   Toggle(4,"Watch launches & controllers","watch",()=>Armed);
   Toggle(5,"Extra process check (2s)","windows",()=>WindowsWatch);
   Toggle(6,"Profile change notifications","notify",()=>NotifyChanges);
+  Toggle(6,"Auto-check for updates","autoupdate",()=>AutoUpdateCheck);
+  var updates=Table([1,-174],[1]);
+  var status=Caption("",14,Muted);status.AutoEllipsis=false;
+  var check=ActionButton("Check for Updates","update-check");
+  updates.Put(status);updates.Put(check,1);
+  updates.Margin=new Padding(0,S(2),0,S(4));
+  panel.Put(updates,0,7);
+  bindings.Add(()=>{
+   bool available=!string.IsNullOrEmpty(AvailableUpdateVersion);
+   SetText(status,string.IsNullOrEmpty(UpdateStatus)?"Version v"+Release:UpdateStatus);
+   SetText(check,available?"Update Now":"Check for Updates");
+   string id=available?"update-apply":"update-check";
+   if(check.Name!=id)check.Name=id;
+   Enable(check,!InGame&&!Repairing&&!Updating&&!CheckingUpdates&&(!available||!Pending));
+  });
   var tools=Table([29,31,40],[1]);tools.Margin=new Padding(0,S(4),0,S(4));
   var unlock=ActionButton("Unlock Bindings","unlock");
   var previous=ActionButton("Restore Previous Binds","previous");
   tools.Put(ActionButton("Controller Hub","hub"));tools.Put(unlock,1);tools.Put(previous,2);
   bindings.Add(()=>{Enable(previous,HasPrevious&&!InGame&&!Pending&&!Repairing);Enable(unlock,Locked&&!Repairing);});
-  panel.Put(tools,0,7);
+  panel.Put(tools,0,8);
   var delivery=Table([1,-174],[1]);
   var transfer=ActionButton("Transfer Settings","transfer");
   delivery.Put(transfer,1);
   bindings.Add(()=>Enable(transfer,CanTransfer&&!InGame&&!Pending&&!Repairing));
   var path=Caption(Cloud?"Cloud sync · "+FolderLabel(Folder):"Cloud sync · Off",14,Muted);
-  bindings.Add(()=>{SetText(path,Cloud?"Cloud sync · "+FolderLabel(Folder):"Cloud sync · Off");Hint(path,Folder);});delivery.Put(path);panel.Put(delivery,0,8);
+  bindings.Add(()=>{SetText(path,Cloud?"Cloud sync · "+FolderLabel(Folder):"Cloud sync · Off");Hint(path,Folder);});delivery.Put(path);panel.Put(delivery,0,9);
   var actions=Table([1,1,1,1],[1]);
   actions.Put(ActionButton("Cloud Folder","cloud"));
   var off=ActionButton("Disable Sync","off",Cloud);actions.Put(off,1);
@@ -587,8 +606,8 @@ public sealed class KeeperDashboard : Form {
    var root=string.IsNullOrWhiteSpace(ChannelFolder)?"":Path.GetDirectoryName(Path.TrimEndingDirectorySeparator(ChannelFolder))??ChannelFolder;
    SetText(libraryPath,root);Hint(libraryPath,root);
   });
-  panel.Put(location,0,9);
-  panel.Put(actions,0,10);return panel;
+  panel.Put(location,0,10);
+  panel.Put(actions,0,11);return panel;
  }
  Grid Backups(){
   var panel=Table([1],[-38,-30,1,-40],true);

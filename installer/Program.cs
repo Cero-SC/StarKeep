@@ -110,10 +110,17 @@ static class Setup {
  [STAThread] static int Main(string[] args){
   bool quiet=args.Contains("--quiet");
   try{
+   int waitPid=0;
    string root=DefaultRoot;
    bool desktop=true,menu=true,launch=false,remove=false,registry=true;
    for(int i=0;i<args.Length;i++)switch(args[i]){
     case "--quiet":break;
+    case "--launch":launch=true;break;
+    case "--wait-pid":
+     if(i+1>=args.Length||!int.TryParse(args[++i],System.Globalization.NumberStyles.None,
+       System.Globalization.CultureInfo.InvariantCulture,out waitPid)||waitPid<=0)
+      throw new ArgumentException("Expected a positive PID for --wait-pid");
+     break;
     case "--no-shortcuts":desktop=menu=false;break;
     case "--no-registry":registry=false;break;
     case "--install-dir":
@@ -127,7 +134,7 @@ static class Setup {
     ApplicationConfiguration.Initialize();
     using var iconStream=Resource("Keeper.ico");
     using var icon=new Icon(iconStream,48,48);
-    using var form=new Form{Text=Title+" Setup",Icon=icon,ClientSize=new Size(550,370),StartPosition=FormStartPosition.CenterScreen,
+    using var form=new Form{Text=Title+" Setup v"+Version,Icon=icon,ClientSize=new Size(550,370),StartPosition=FormStartPosition.CenterScreen,
      BackColor=Color.FromArgb(8,21,36),ForeColor=Color.AliceBlue,FormBorderStyle=FormBorderStyle.FixedDialog,
      MaximizeBox=false,MinimizeBox=false,AutoScaleDimensions=new SizeF(96,96),AutoScaleMode=AutoScaleMode.Dpi};
     var cyan=Color.FromArgb(107,209,255);
@@ -142,7 +149,7 @@ static class Setup {
     }
     var desk=Option("Create a Desktop shortcut",165,desktop,desktop);
     var start=Option("Create a Start Menu shortcut",201,menu,menu);
-    var run=Option("Launch Keeper after installation",237,false,true);
+    var run=Option("Launch Keeper after installation",237,launch,true);
     Button Action(string text,int x,DialogResult result){
      bool primary=result==DialogResult.OK;
      var b=new Button{Text=text,Bounds=new(x,298,134,42),DialogResult=result,FlatStyle=FlatStyle.Flat,
@@ -155,7 +162,13 @@ static class Setup {
     desktop=desk.Checked;menu=start.Checked;launch=run.Checked&&!remove;
    }
    Apply(root,remove,registry,desktop,menu);
-   if(launch)Process.Start(new ProcessStartInfo(Path.Combine(root,App)){WorkingDirectory=root,UseShellExecute=true});
+   if(launch&&!remove){
+    if(waitPid>0&&waitPid!=Environment.ProcessId){
+     try{using var old=Process.GetProcessById(waitPid);old.WaitForExit(10000);}
+     catch(ArgumentException){}catch(InvalidOperationException){}
+    }
+    Process.Start(new ProcessStartInfo(Path.Combine(root,App)){WorkingDirectory=root,UseShellExecute=false})?.Dispose();
+   }
    else if(!quiet)MessageBox.Show(remove?"Uninstall finished. Profiles and backups were kept.":"Installation complete.",Title);
    return 0;
   }catch(Exception e){
