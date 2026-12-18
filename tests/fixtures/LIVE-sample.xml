@@ -1,0 +1,12 @@
+<ActionMaps>
+  <ActionProfiles version="1" optionsVersion="2" rebindVersion="2" profileName="Example LIVE">
+    <options type="joystick" instance="1" Product="Right stick {11110001-0000-4000-8000-000000000001}" />
+    <options type="joystick" instance="2" Product="Left stick {22220002-0000-4000-8000-000000000002}" />
+    <options type="joystick" instance="3" Product="Pedals {33330003-0000-4000-8000-000000000003}" />
+    <actionmap name="spaceship_movement">
+      <action name="pitch"><rebind input="js1_y" /></action>
+      <action name="throttle"><rebind input="js2_y" /></action>
+      <action name="yaw"><rebind input="js3_x" /></action>
+    </actionmap>
+  </ActionProfiles>
+</ActionMaps>

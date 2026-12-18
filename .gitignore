@@ -26,3 +26,7 @@ artifacts/
 dist/
 LIVE-original.xml
 PTU-original.xml
+# Allow synthetic test fixtures
+!tests/fixtures/
+!tests/fixtures/LIVE-sample.xml
+!tests/fixtures/PTU-sample.xml
