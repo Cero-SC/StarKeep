@@ -10,7 +10,7 @@ partial class Tests {
   Check(!Directory.Exists(home),"created a home for an absent legacy install");
   string[] keep=[
    "controllers.json","active-profiles.json","sync-folder.txt","library-folder.txt","verified-input-order.txt","binding-guard.txt",
-   "disable-profile-change-notify","disable-auto-update-check","pause-auto-rebind","guard-disabled","disable-mismatch-lock","use-windows-notification",
+   "disable-profile-change-notify","disable-auto-update-check","disable-auto-clear-shaders","pause-auto-rebind","guard-disabled","disable-mismatch-lock","use-windows-notification",
    "Adjusted controls/device/left.xml","Backups/SC-Named-example.zip","Backups/SC-Safety-LIVE--Autosave.zip",
    "Backups/SC-Profiles-example.zip","Backups/BindHistory/old.xml","Backups/Snapshots/previous.xml",
    "Backups/BindingGuard/session/PTU.xml","Backups/BindingGuard/session/LIVE.xml"

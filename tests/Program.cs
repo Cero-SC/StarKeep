@@ -37,6 +37,8 @@ partial class Tests{
  Marker Now()=>new(DateTime.UtcNow,DateTime.UtcNow,d.Last.ToArray());
  foreach(var k in keys){Directory.CreateDirectory(Path.GetDirectoryName(l.Profile(k)));Write(l.Profile(k),Orig(k));Text(Path.Combine(l.Root(k),@"USER\Client\0\game.cfg"),"test");}
  RenderCropTests(tmp);
+ ShaderCleanerTests(tmp);
+ ShaderDashboardTests(l,tmp,d.Label);
  MigrationTests(tmp);
  RestoreRollbackTests(tmp,Orig);
  ProfileLibraryTests(tmp,Orig);
@@ -418,8 +420,8 @@ partial class Tests{
   var assembly=typeof(KeeperDashboard).Assembly;
   var version=System.Diagnostics.FileVersionInfo.GetVersionInfo(assembly.Location);
   Check(assembly.GetName().Name=="StarKeep"&&view.Text=="StarKeep"&&Tree(view).Any(c=>c is Label&&c.Text=="StarKeep"),"StarKeep title and assembly");
-  Check(assembly.GetName().Version==new Version(3,8,1,0)&&version.FileVersion=="3.8.1.0"&&
-   version.ProductVersion=="3.8.1"&&KeeperDashboard.Release=="3.8.1","release metadata");
+  Check(assembly.GetName().Version==new Version(3,9,0,0)&&version.FileVersion=="3.9.0.0"&&
+   version.ProductVersion=="3.9.0"&&KeeperDashboard.Release=="3.9.0","release metadata");
   var brand=(PictureBox)view.Controls.Find("brand",true).Single();
   using var png=new Bitmap(Path.Combine(dir,"logo.png"));
   Check(png.Width>=256&&brand.Image is Bitmap loaded&&loaded.Size==png.Size&&view.Icon!=null,"brand PNG");
@@ -455,7 +457,7 @@ partial class Tests{
   g.TextRenderingHint=System.Drawing.Text.TextRenderingHint.AntiAliasGridFit;
   g.Clear(Color.FromArgb(17,38,59));
   g.DrawString("StarKeep   /   Starship Delta",heading,Brushes.White,28,20);
-  g.DrawString("v3.8.1     ·     ICO at 100%",label,muted,952,29);
+  g.DrawString("v3.9.0     ·     ICO at 100%",label,muted,952,29);
   g.FillRectangle(light,0,78,1180,316);
   g.FillRectangle(dark,0,394,1180,316);
   int[] sizes=[16,24,32,48,64,128,256];
@@ -483,7 +485,7 @@ partial class Tests{
   g.DrawString("StarKeep title bar   /   96 DPI",label,muted,28,734);
   g.DrawImage(title,new Rectangle(0,772,1180,58),new Rectangle(0,0,1180,58),GraphicsUnit.Pixel);
   sheet.Save(Path.Combine(output,"starship-delta-preview.png"),System.Drawing.Imaging.ImageFormat.Png);
-  Console.WriteLine("PASS v3.8.1 metadata, seven PNG-compressed ICO frames, transparent corners, opaque ring and delta, brand PNG and fallback");
+  Console.WriteLine("PASS v3.9.0 metadata, seven PNG-compressed ICO frames, transparent corners, opaque ring and delta, brand PNG and fallback");
  }
  static void RestoreRollbackTests(string tmp,Func<string,byte[]> original){
   string root=Path.Combine(tmp,"rollback");
@@ -634,6 +636,61 @@ partial class Tests{
    foreach(var control in controls)VerifyPaint(control,dpi);
   }
   Console.WriteLine($"PASS {buttons.Length} HUD buttons at {dpi} DPI, direct OnPaint, 0 magenta pixels");
+ }
+ static void ShaderDashboardTests(Layout layout,string tmp,string pads){
+  string output=Directory.CreateDirectory(Path.Combine("renders","v390")).FullName;
+  using var app=new KeeperApp(layout,true);
+  var view=app.dash;
+  view.ShowInTaskbar=false;view.PreviewDpi=96;
+  view.Armed=view.AutoFix=true;view.PadText=pads;view.Summary="3 trusted devices connected";
+  view.ChannelFolder=@"C:\Program Files\Roberts Space Industries\StarCitizen\LIVE";
+  view.ActiveProfile="Ace Wing";view.Saved="Dec 17, 2026  10:25:59 PM";
+  view.ShaderCacheText="2.31 GB";
+  view.Render();_=view.Handle;
+  Control Find(string name)=>view.Controls.Find(name,true).Single();
+  var clear=Find("clear-shaders");
+  var toggle=(CheckBox)Find("chkAutoshaders");
+  var cache=Find("Shader cache");
+  Check(app.MenuCommands.Single(i=>i.Name=="clear-shaders").Text=="Clear shader cache","shader tray label");
+  foreach(int dpi in new[]{96,120,144,168}){
+   view.PreviewDpi=dpi;
+   foreach(bool small in new[]{false,true}){
+    if(small)view.PositionOnMonitor(dpi,new Rectangle(0,0,1024,768));
+    else view.ApplyDpiMetrics(dpi);
+    foreach(int page in new[]{0,1}){
+     view.Navigate(page);
+     string name=(page==0?"overview":"settings")+"-"+dpi+".png";
+     var file=Path.Combine(small?tmp:output,name);
+     view.RenderToPng(file);
+     ValidateTree(view);
+     using var image=Image.FromFile(file);
+     var expected=small?new Size(942,Math.Min(706,700*dpi/96)):new Size(1180*dpi/96,700*dpi/96);
+     Check(view.ClientSize==expected&&image.Size==expected,$"{name} preview {image.Size} expected {expected}");
+     if(page==0)Check(cache.Text=="2.31 GB"&&clear.Text=="Clear Shaders"&&clear.Enabled,"shader action");
+     else Check(toggle.Text=="Auto-clear shaders on new build"&&toggle.Checked&&toggle.Enabled,"shader preference");
+    }
+   }
+  }
+  view.Navigate(0);
+  foreach(string state in new[]{"game","pending","repair","clearing"}){
+   view.InGame=state=="game";view.Pending=state=="pending";view.Repairing=state=="repair";view.ClearingShaders=state=="clearing";
+   view.Render();
+   Check(!clear.Enabled&&clear.Text==(view.ClearingShaders?"Clearing…":"Clear Shaders")&&toggle.Enabled,"shader gate "+state);
+  }
+  view.ClearingShaders=false;view.ShaderCacheText=Shaders.FormatBytes(0);view.ShaderCacheClean=true;
+  view.Render();
+  Check(clear.Enabled&&cache.Text=="Clean (0 B)"&&(cache.ForeColor.ToArgb()&0xffffff)==0x63e3bd,"clean shader row");
+  view.Navigate(1);
+  var click=typeof(CheckBox).GetMethod("OnClick",System.Reflection.BindingFlags.NonPublic|System.Reflection.BindingFlags.Instance);
+  app.SetPresence(new(false,true));
+  app.MenuCommands.Single(i=>i.Name=="clear-shaders").PerformClick();
+  Check(!view.ClearingShaders,"tray shader clear while in game");
+  click.Invoke(toggle,[EventArgs.Empty]);
+  Check(!toggle.Checked&&!layout.AutoClearShaders&&File.Exists(layout.NoAutoClearShaders),"in-game shader opt-out");
+  app.SetPresence(new(false,false));
+  click.Invoke(toggle,[EventArgs.Empty]);
+  Check(toggle.Checked&&layout.AutoClearShaders,"idle shader opt-in");
+  Console.WriteLine("PASS shader controls, 16 Overview/Settings layouts at 96/120/144/168 DPI including 1024x768, 0 overlaps, 0 clips");
  }
  static void CrossDpi(KeeperDashboard view,Store store,string tmp){
   string output=Directory.CreateDirectory(Path.GetFullPath(Path.Combine("renders","v370"))).FullName;

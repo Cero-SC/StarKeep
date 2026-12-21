@@ -58,7 +58,7 @@ internal sealed record Layout(string Home,string Base,string Graphics) {
   var newPath=Path.TrimEndingDirectorySeparator(Path.GetFullPath(targetRoot))+Path.DirectorySeparatorChar;
   if(oldPath.StartsWith(newPath,StringComparison.OrdinalIgnoreCase)||newPath.StartsWith(oldPath,StringComparison.OrdinalIgnoreCase))return;
   foreach(string name in new[]{"controllers.json","active-profiles.json","sync-folder.txt","library-folder.txt",
-   "verified-input-order.txt","binding-guard.txt","disable-profile-change-notify","disable-auto-update-check",
+   "verified-input-order.txt","binding-guard.txt","disable-profile-change-notify","disable-auto-update-check","disable-auto-clear-shaders",
    "pause-auto-rebind","guard-disabled","disable-mismatch-lock","use-windows-notification"})
    CopyOne(Path.Combine(legacyRoot,name),Path.Combine(targetRoot,name));
   foreach(string name in new[]{"Backups","Adjusted controls"})
@@ -84,6 +84,9 @@ internal sealed record Layout(string Home,string Base,string Graphics) {
  public string Updates=>Path.Combine(Home,"Updates");
  public string NoAutoUpdate=>Path.Combine(Home,"disable-auto-update-check");
  public bool AutoUpdateCheck=>!File.Exists(NoAutoUpdate);
+ public string NoAutoClearShaders=>Path.Combine(Home,"disable-auto-clear-shaders");
+ public bool AutoClearShaders=>!File.Exists(NoAutoClearShaders);
+ public string ShaderBuilds=>Path.Combine(Home,"shader-builds.json");
  public string NoNotify=>Path.Combine(Home,"disable-profile-change-notify");
  public bool NotifyChanges=>!File.Exists(NoNotify);
  public bool BothInstalled=>File.Exists(Profile("LIVE"))&&File.Exists(Profile("PTU"));

@@ -75,6 +75,88 @@ internal sealed class KeeperApp:ApplicationContext {
  CancellationTokenSource updateRequest;
  bool UpdateBusy=>dash.Updating||dash.CheckingUpdates;
  bool SessionBusy=>monitoring||repairing||dash.InGame;
+ bool clearingShaders,shaderCheckDue=true;
+ volatile bool stopShaders;
+ int shaderScan;
+ Action shaderNotice;
+ async Task RefreshShaderSize(){
+  if(closing||clearingShaders)return;
+  int scan=++shaderScan;
+  var paths=l;
+  try{
+   var stats=await Task.Run(()=>Shaders.Measure(paths));
+   if(closing||scan!=shaderScan)return;
+   dash.ShaderCacheText=stats.FormattedSize;
+   dash.ShaderCacheClean=stats.TotalBytes==0;
+   dash.Render();
+  }catch(Exception ex){
+   paths.Log("Shader measurement failed: "+ex.Message);
+   if(!closing&&scan==shaderScan){
+    dash.ShaderCacheText="Unavailable";dash.ShaderCacheClean=false;dash.Render();
+   }
+  }
+ }
+ void ShowShaderNotice(){
+  if(closing||SessionBusy||toast.Card.Prompt||toast.Busy)return;
+  shaderNotice?.Invoke();
+  shaderNotice=null;
+ }
+ void CheckIdleShaders(){
+  if(!shaderCheckDue||closing||clearingShaders||SessionBusy||dash.Pending)return;
+  shaderCheckDue=false;
+  if(l.AutoClearShaders)_=RunShaders(true);
+  else _=RefreshShaderSize();
+ }
+ async Task RunShaders(bool automatic){
+  if(closing||SessionBusy||clearingShaders||dash.Pending||File.Exists(l.Journal))return;
+  if(Session.Any()){
+   shaderCheckDue=true;
+   return;
+  }
+  var paths=l;
+  stopShaders=false;
+  // The game can launch while a large cache is being cleared. Check again at each deletion.
+  bool Stop()=>closing||stopShaders||automatic&&!paths.AutoClearShaders||Session.Any();
+  ++shaderScan;
+  clearingShaders=dash.ClearingShaders=true;
+  dash.Render();
+  void Report(string title,long bytes,int locked){
+   string detail=(bytes==0?"0 B":Shaders.FormatBytes(bytes))+" freed";
+   if(locked>0)detail+=$" · {locked} locked "+(locked==1?"file":"files");
+   shaderNotice=()=>toast.Show(title,detail,false,locked>0);
+  }
+  try{
+   if(automatic){
+    var res=await Task.Run(()=>Shaders.CheckAutoClear(paths,Stop(),Stop));
+    if(res.BaselineRecorded)paths.Log("Shader build baseline recorded");
+    if(res.Error!=null)paths.Log("Shader build check: "+(paths.AutoClearShaders?res.Error:"disabled during cleanup"));
+    if(res.Cleared){
+     string title="Shaders cleared for new "+string.Join(" / ",res.ChangedChannels)+" build";
+     paths.Log($"{title} · {res.FreedBytes} bytes · {res.LockedFiles} locked");
+     Report(title,res.FreedBytes,res.LockedFiles);
+    }
+    else if(res.LockedFiles>0)paths.Log($"Shader clear deferred · {res.LockedFiles} locked file(s)");
+   }else{
+    var res=await Task.Run(()=>Shaders.Clear(paths,Stop(),Stop));
+    paths.Log($"Shader clear · {res.DeletedFiles} deleted · {res.FreedBytes} bytes · {res.LockedFiles} locked"+(res.Error==null?"":" · "+res.Error));
+    if(res.Error!=null)shaderNotice=()=>toast.Show("Shader clear stopped",res.Error,false,true);
+    else if(res.LockedFiles>0)Report("Shader cache partially cleared",res.FreedBytes,res.LockedFiles);
+    else if(res.FreedBytes==0&&res.DeletedFiles==0)
+     shaderNotice=()=>toast.Show("Shader cache already clean","No shader cache files found.");
+    else Report("Shader cache cleared",res.FreedBytes,0);
+   }
+  }catch(Exception ex){
+   paths.Log("Shader clear failed: "+ex.Message);
+   if(!automatic)shaderNotice=()=>toast.Show("Shader clear failed",ex.Message,false,true);
+  }finally{
+   clearingShaders=false;
+   if(!closing){
+    dash.ClearingShaders=false;dash.Render();
+    ShowShaderNotice();
+    await RefreshShaderSize();
+   }
+  }
+ }
  void StopUpdateForGame(){
   updateRequest?.Cancel();
   if(toast.Card.ActionLabel=="Update Now"||dash.Updating&&toast.Busy)toast.Dismiss();
@@ -139,8 +221,12 @@ internal sealed class KeeperApp:ApplicationContext {
  int disposed,cancelled;
  internal void SetPresence(RunningApps apps){
   if(dash.LauncherOpen==apps.Launcher&&dash.InGame==apps.Game)return;
-  if(apps.Game&&!dash.InGame)StopUpdateForGame();
+  if(apps.Game&&!dash.InGame){
+   StopUpdateForGame();
+   stopShaders=shaderCheckDue=true;
+  }
   dash.LauncherOpen=apps.Launcher;dash.InGame=apps.Game;
+  dash.Repairing=repairing||monitoring&&!dash.InGame;
   if(!apps.Game)dash.GameChannel="";
   if(dash.Running)dash.Waiting=false;
   dash.Render();
@@ -183,6 +269,7 @@ internal sealed class KeeperApp:ApplicationContext {
   this.testing=testing;toast=new(testing);
   updater=new(paths,UpdateIdle);
   dash.AutoUpdateCheck=paths.AutoUpdateCheck;
+  dash.AutoClearShaders=paths.AutoClearShaders;
   l=paths;store=new(l);string ui=Path.Combine(AppContext.BaseDirectory,"Interface");
   string iconPath=Path.Combine(ui,"Keeper.ico");
   appIcon=new Icon(iconPath,SystemInformation.IconSize);
@@ -208,7 +295,7 @@ internal sealed class KeeperApp:ApplicationContext {
   Add("Lock Bindings on Mismatch","lock");Add("Controller Hub","hub");
   Add("Unlock Bindings","unlock");Add("Restore Previous Binds","previous");
   Add("Save profile…","save");Add("Load profile…","load");Add("Open local backups","folder");Add("Restore a snapshot…","restore");
-  Add("Choose library folder…","library");
+  Add("Clear shader cache","clear-shaders");Add("Choose library folder…","library");
   Add("Recover interrupted repair","recovery");Add("Past exports","exports");Add("Choose cloud folder…","cloud");Add("Turn off cloud copy","off");
   Add("Check for Updates","update-check");Add("Exit StarKeep","quit");
   menu.Opening+=(_,_)=>{Poll();foreach(ToolStripMenuItem item in menu.Items){
@@ -220,6 +307,7 @@ internal sealed class KeeperApp:ApplicationContext {
    item.Checked=item.Name switch{"watch"=>dash.Armed,"guard"=>dash.GuardEnabled,"lock"=>dash.LockOnMismatch,"auto"=>dash.AutoFix,"windows"=>dash.WindowsWatch,_=>false};
    item.Enabled=item.Name switch{
     "update-check" or "update-apply"=>!SessionBusy&&!UpdateBusy&&!dash.Pending,
+    "clear-shaders"=>!SessionBusy&&!clearingShaders&&!dash.Pending,
     "play"=>!dash.Running&&!dash.Pending,
     "previous"=>dash.HasPrevious&&!dash.InGame&&!monitoring&&!dash.Pending,
     "unlock"=>dash.Locked&&!repairing,
@@ -241,6 +329,8 @@ internal sealed class KeeperApp:ApplicationContext {
     var apps=RunningApps.Read();
     if(apps.Game&&!monitoring&&dash.Armed)Probe(false);
     else SetPresence(apps);
+    CheckIdleShaders();
+    ShowShaderNotice();
    };
    presence.Start();
    tray.Visible=true;
@@ -256,6 +346,10 @@ internal sealed class KeeperApp:ApplicationContext {
   if(!dash.Visible)dash.PositionOnActiveMonitor();
   else if(dash.WindowState==FormWindowState.Minimized)dash.WindowState=FormWindowState.Normal;
   Refresh();dash.Show();dash.Activate();
+  if(!testing){
+   if(shaderCheckDue&&!SessionBusy&&!dash.Pending)CheckIdleShaders();
+   else _=RefreshShaderSize();
+  }
  }
  void ReadGuard(){
   dash.GuardEnabled=l.GuardEnabled;dash.AutoFix=!File.Exists(l.Pause);dash.LockOnMismatch=!File.Exists(l.NoLock);
@@ -269,7 +363,7 @@ internal sealed class KeeperApp:ApplicationContext {
   Poll();
   dash.NotifyChanges=l.NotifyChanges;dash.CanTransfer=!monitoring&&l.BothInstalled;
   dash.Pending=File.Exists(l.Journal);
-  dash.Locked=File.Exists(l.Locks);dash.Repairing=repairing;
+  dash.Locked=File.Exists(l.Locks);dash.Repairing=repairing||monitoring&&!dash.InGame;
   try{dash.HasPrevious=BindHistory.Previous(l)!=null;}catch(Exception){dash.HasPrevious=false;}
   dash.ChannelFolder=l.Root(dash.Channel);
   try{dash.ActiveProfile=store.Active(dash.Channel);}catch(Exception){dash.ActiveProfile="State unavailable";}
@@ -416,6 +510,7 @@ internal sealed class KeeperApp:ApplicationContext {
  }
  async Task Monitor(Session game){
   StopUpdateForGame();
+  stopShaders=shaderCheckDue=true;
   monitoring=true;
   Snapshot offer=null,launchScoped=null;string exitZip=null;
   int changed=0;
@@ -498,6 +593,7 @@ internal sealed class KeeperApp:ApplicationContext {
     ReleaseIdle("session ended");
     Poll();dash.Issue="";dash.Status="Watching for LIVE or PTU";Watch();Inventory();Refresh();
     if(Session.Any())retry.Start();
+    else CheckIdleShaders();
    }
   }
   if(offer!=null&&!closing){
@@ -529,6 +625,7 @@ internal sealed class KeeperApp:ApplicationContext {
   var next=l with{Base=library};
   var newStore=new Store(next);
   Text(l.LibraryFile,library);
+  stopShaders=shaderCheckDue=true;
   l=next;store=newStore;
   dash.Channel=File.Exists(l.Profile("PTU"))&&!File.Exists(l.Profile("LIVE"))||!Directory.Exists(l.Root("LIVE"))?"PTU":"LIVE";
   signals?.Dispose();signals=null;Watch();Inventory();
@@ -540,6 +637,14 @@ internal sealed class KeeperApp:ApplicationContext {
   if(testing&&TestRoute!=null){TestRoute(id);return;}
   try{
    switch(id){
+    case "clear-shaders":
+     _=RunShaders(false);break;
+    case "autoshaders":
+     Plain(l.NoAutoClearShaders);
+     if(l.AutoClearShaders)Text(l.NoAutoClearShaders,"off");else File.Delete(l.NoAutoClearShaders);
+     dash.AutoClearShaders=l.AutoClearShaders;
+     l.Log("Auto-clear shaders on new build "+(dash.AutoClearShaders?"enabled":"disabled"));
+     break;
     case "autoupdate":
      if(l.AutoUpdateCheck)Text(l.NoAutoUpdate,"off");else File.Delete(l.NoAutoUpdate);
      dash.AutoUpdateCheck=l.AutoUpdateCheck;break;

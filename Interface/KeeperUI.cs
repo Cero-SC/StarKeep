@@ -5,6 +5,14 @@ public sealed class KeeperDashboard : Form {
  public event EventHandler InventoryChanged;
  public event Action<string> Command;
  public bool AutoUpdateCheck=true,CheckingUpdates,Updating;
+ [System.ComponentModel.DefaultValue("Checking…")]
+ public string ShaderCacheText {get;set;}="Checking…";
+ [System.ComponentModel.DefaultValue(false)]
+ public bool ShaderCacheClean {get;set;}
+ [System.ComponentModel.DefaultValue(false)]
+ public bool ClearingShaders {get;set;}
+ [System.ComponentModel.DefaultValue(true)]
+ public bool AutoClearShaders {get;set;}=true;
  public string AvailableUpdateVersion="",UpdateStatus="";
  public bool NotifyChanges=true,CanTransfer;
  public bool GuardEnabled=true,LockOnMismatch=true,Locked,HasPrevious,Repairing;
@@ -86,17 +94,19 @@ public sealed class KeeperDashboard : Form {
   ApplyDpiMetrics(dpi,bounds,area);
  }
  internal void ApplyDpiMetrics(int dpi,Rectangle? suggestedBounds=null,Rectangle? destinationArea=null){
+  var target=suggestedBounds?.Size??DefaultSizeAt(dpi);
+  var minimum=new Size((int)Math.Round(980*dpi/96d),(int)Math.Round(600*dpi/96d));
+  if(destinationArea.HasValue||!PreviewDpi.HasValue||Visible){
+   var area=destinationArea??(suggestedBounds is Rectangle suggested
+    ?Screen.FromRectangle(suggested):Screen.FromControl(this)).WorkingArea;
+   var limit=Limit(area);
+   minimum=Smaller(minimum,limit);
+   target=Smaller(target,limit);
+   // Keep the tested 900 x 560 logical layout when a small monitor caps the window.
+   dpi=Math.Min(dpi,Math.Max(96,Math.Min(limit.Width*96/900,limit.Height*96/560)));
+  }
   if(CurrentDpi!=dpi){backdrop?.Dispose();backdrop=null;}
   metrics.Apply(this,dpi,()=>{
-   var target=suggestedBounds?.Size??DefaultSizeAt(dpi);
-   var minimum=new Size(S(980),S(600));
-   if(destinationArea.HasValue||!PreviewDpi.HasValue||Visible){
-    var area=destinationArea??(suggestedBounds is Rectangle suggested
-     ?Screen.FromRectangle(suggested):Screen.FromControl(this)).WorkingArea;
-    var limit=Limit(area);
-    minimum=Smaller(minimum,limit);
-    target=Smaller(target,limit);
-   }
    MinimumSize=minimum;
    target=new(Math.Max(target.Width,minimum.Width),Math.Max(target.Height,minimum.Height));
    if(suggestedBounds is Rectangle bounds)HiddenRender.SetBounds(this,new Rectangle(bounds.Location,target));
@@ -469,11 +479,19 @@ public sealed class KeeperDashboard : Form {
   return tools;
  }
  Grid Overview(){
-  var overview=Table([1],[62,-12,38]);
-  var info=Table([1],[-33,1,1,1,1,1,1,1],true);
+  var overview=Table([1],[65,-10,35]);
+  var info=Table([1],[-34,1,1,1,1,1,1,1,1],true);
   info.Padding=new Padding(S(18),S(8),S(18),S(10));
   overview.Put(info);
-  info.Put(Caption("Channel & Profile Info",18));
+  var heading=Table([1,-138],[1]);
+  var clear=ActionButton("Clear Shaders","clear-shaders");
+  clear.Margin=new Padding(S(8),0,0,S(2));
+  heading.Put(Caption("Channel & Profile Info",18));
+  heading.Put(clear,1);info.Put(heading);
+  bindings.Add(()=>{
+   SetText(clear,ClearingShaders?"Clearing…":"Clear Shaders");
+   Enable(clear,!InGame&&!Pending&&!Repairing&&!ClearingShaders);
+  });
   Label Row(int i,string title,Func<string> value,Func<int> color=null,Func<string> help=null){
    var line=Table([-180,1],[1]);
    line.Put(Caption(title,14,Muted));
@@ -496,6 +514,7 @@ public sealed class KeeperDashboard : Form {
   Row(6,"Cloud sync",()=>Cloud?CloudText:"Off",()=>CopyProblem?Gold:Cloud?White:Muted);
   var folder=Row(7,"Channel folder",()=>ChannelFolder,null,()=>ChannelFolder);
   folder.Font=Face(13);
+  Row(8,"Shader cache",()=>ShaderCacheText,()=>ShaderCacheClean?Green:White);
   var controllers=Table([1],[-34,1,1,1],true);
   controllers.Padding=new Padding(S(18),S(7),S(18),S(9));
   overview.Put(controllers,0,2);
@@ -543,22 +562,26 @@ public sealed class KeeperDashboard : Form {
  Grid Settings(){
   var panel=Table([1],[-34,1,1,1,1,1,1,-40,-42,-36,-42,-36],true);
   panel.Put(Caption("Settings",20));
+  var checks=Table([1,1],[1]);panel.Put(checks,0,5);
   var notices=Table([1,1],[1]);panel.Put(notices,0,6);
   void Toggle(int row,string text,string id,Func<bool> value){
-   var c=new CheckBox{Name="chk"+char.ToUpperInvariant(id[0])+id[1..],Text=text,Checked=value(),AutoCheck=false,Font=Face(15),Margin=new Padding(S(3),S(1),S(3),S(1)),
+   var c=new CheckBox{Name="chk"+char.ToUpperInvariant(id[0])+id[1..],Text=text,Checked=value(),AutoCheck=false,Font=Face(row>=5?14:15),Margin=new Padding(S(3),S(1),S(3),S(1)),
     Dock=DockStyle.Fill,BackColor=Ink(0x081524),UseMnemonic=false};
    bindings.Add(()=>{
     if(c.Checked!=value())c.Checked=value();
-    Enable(c,(!InGame&&!Repairing||id is "windows" or "notify" or "autoupdate")&&(id is not ("auto" or "lock")||GuardEnabled));
+    Enable(c,(!InGame&&!Repairing||id is "windows" or "autoshaders" or "notify" or "autoupdate")&&(id is not ("auto" or "lock")||GuardEnabled));
    });
    c.Click+=(_,_)=>Command?.Invoke(id);
-   if(row==6)notices.Put(c,id=="notify"?0:1);else panel.Put(c,0,row);
+   if(row==5)checks.Put(c,id=="windows"?0:1);
+   else if(row==6)notices.Put(c,id=="notify"?0:1);
+   else panel.Put(c,0,row);
   }
   Toggle(1,"Binding Guard","guard",()=>GuardEnabled);
   Toggle(2,"    Auto-Rebinding","auto",()=>AutoFix);
   Toggle(3,"    Lock Bindings on Mismatch","lock",()=>LockOnMismatch);
   Toggle(4,"Watch launches & controllers","watch",()=>Armed);
   Toggle(5,"Extra process check (2s)","windows",()=>WindowsWatch);
+  Toggle(5,"Auto-clear shaders on new build","autoshaders",()=>AutoClearShaders);
   Toggle(6,"Profile change notifications","notify",()=>NotifyChanges);
   Toggle(6,"Auto-check for updates","autoupdate",()=>AutoUpdateCheck);
   var updates=Table([1,-174],[1]);

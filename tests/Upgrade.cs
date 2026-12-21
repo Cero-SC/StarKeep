@@ -135,6 +135,7 @@ partial class Tests {
   Click("PTU","channel");Check(dash.Channel=="PTU","PTU");
   Click("LIVE","channel");Check(dash.Channel=="LIVE","LIVE");
   Click("play","play");Click("load","load");Click("save","save",index:1);
+  Click("clear-shaders","clear-shaders");
   Click("tabBackups","history",2);Click("backups","folder",2);
   Click("file","file0");Click("save","save");Click("browse","browse");Click("folder","folder");
   Click("tabOverview",page:0);Click("backups","history",2);Click("tabSettings",page:1);
@@ -149,8 +150,9 @@ partial class Tests {
   }
   Click("chkAuto","auto");Click("chkGuard","guard");Click("chkWindows","windows");
   Click("chkNotify","notify");Click("chkAutoupdate","autoupdate");
+  Click("chkAutoshaders","autoshaders");
   Click("update-check","update-check");
-  dash.AvailableUpdateVersion="3.9.0";dash.Render();
+  dash.AvailableUpdateVersion="3.10.0";dash.Render();
   Click("update-apply","update-apply");
   dash.AvailableUpdateVersion="";dash.Render();
   var transfer=controls.Single(c=>c.Name=="transfer");
@@ -169,9 +171,9 @@ partial class Tests {
   Check(tested.SetEquals(controls),"untested control");
   Check(app.MenuCommands.Single(i=>i.Name=="open").Text=="Open StarKeep"&&
    app.MenuCommands.Single(i=>i.Name=="quit").Text=="Exit StarKeep","StarKeep tray commands");
-  Check(((NotifyIcon)typeof(KeeperApp).GetField("tray",BindingFlags.NonPublic|BindingFlags.Instance).GetValue(app)).Text=="StarKeep 3.8.1","tray brand");
+  Check(((NotifyIcon)typeof(KeeperApp).GetField("tray",BindingFlags.NonPublic|BindingFlags.Instance).GetValue(app)).Text=="StarKeep 3.9.0","tray brand");
   Console.WriteLine("PASS StarKeep tray labels and tooltip");
-  var commands="open play watch guard lock hub previous unlock refresh windows auto save load folder restore library recovery exports cloud off update-check quit".Split(' ');
+  var commands="open play watch guard lock hub previous unlock refresh windows auto save load folder restore library clear-shaders recovery exports cloud off update-check quit".Split(' ');
   Check(commands.Order().SequenceEqual(app.MenuCommands.Select(i=>i.Name).Order()),"tray command coverage");
   foreach(var item in app.MenuCommands){routed=null;item.PerformClick();Check(item.Name==routed,"tray command "+item.Name);}
   using(var events=new KeeperEvents(dash,()=>{},()=>{},[],"Keeper-Test-"+Guid.NewGuid().ToString("N"))){}
@@ -224,8 +226,8 @@ partial class Tests {
    Check(error==null?proc.ExitCode==0:proc.ExitCode==1&&diagnostic.Contains(error),"sandbox installer "+remove+" "+diagnostic);
   }
   Execute(false,"Missing directory for --install-dir",true);
-  using var portable=ZipFile.OpenRead(Path.Combine(Path.GetDirectoryName(exe),"..","StarKeep-3.8.1-portable.zip"));
-  Check(FileVersionInfo.GetVersionInfo(exe).ProductVersion=="3.8.1"&&portable.Entries.Count==4&&
+  using var portable=ZipFile.OpenRead(Path.Combine(Path.GetDirectoryName(exe),"..","StarKeep-3.9.0-portable.zip"));
+  Check(FileVersionInfo.GetVersionInfo(exe).ProductVersion=="3.9.0"&&portable.Entries.Count==4&&
    portable.GetEntry("StarKeep.exe")!=null&&portable.GetEntry("SCSettingsKeeper.exe")==null,"StarKeep installer and portable payload");
   var conflict=Path.Combine(sandbox,portable.Entries.Last().FullName);
   Text(conflict,"existing content");

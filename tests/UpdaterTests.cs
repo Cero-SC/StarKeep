@@ -28,10 +28,10 @@ partial class Tests {
   server.Start();
   var url=$"http://{server.LocalEndpoint}/";
   using var stop=new CancellationTokenSource();
-  const string file="StarKeep-3.9.0-Setup.exe";
+  const string file="StarKeep-3.10.0-Setup.exe";
   byte[] bytes=Encoding.UTF8.GetBytes("Inert fixture only");
   string hash=Hash(bytes).ToLowerInvariant();
-  string tag="v3.8.1",destination="/file",setupUrl=url+"asset",sums=hash+"  "+file+"\n";
+  string tag="v3.9.0",destination="/file",setupUrl=url+"asset",sums=hash+"  "+file+"\n";
   bool prerelease=false,draft=false,missing=false,badHeaders=false,game=false;
   string pageUrl=url+"release";
   bool omitPage=false;
@@ -45,7 +45,7 @@ partial class Tests {
     var headers=new WebHeaderCollection();
     while(await reader.ReadLineAsync(stop.Token) is {Length:>0} line)headers.Add(line);
     count++;
-    if(headers["User-Agent"]!="StarKeep/3.8.1"||headers["Accept"]!="application/vnd.github+json")badHeaders=true;
+    if(headers["User-Agent"]!="StarKeep/3.9.0"||headers["Accept"]!="application/vnd.github+json")badHeaders=true;
     byte[] body=[];
     string status="200 OK";
     switch(request.Split(' ')[1]){
@@ -67,15 +67,15 @@ partial class Tests {
    using var updater=new Updater(l,()=>Check(!game,"game running"),new Uri(url+"latest"),true);
    Updater.Release Query()=>updater.CheckAsync().GetAwaiter().GetResult();
    Check(Query()==null,"same version");
-   tag="v3.10.0";draft=true;Check(Query()==null,"draft");
+   tag="v3.11.0";draft=true;Check(Query()==null,"draft");
    draft=false;prerelease=true;Check(Query()==null,"prerelease");prerelease=false;
-   foreach(string ignored in new[]{"3.5.0","v3.7","v3.9.0-beta","v3.9.0.1","3.07.0"}){
+   foreach(string ignored in new[]{"3.5.0","v3.7","v3.10.0-beta","v3.10.0.1","3.07.0"}){
     tag=ignored;Check(Query()==null,"invalid version "+tag);
    }
-   tag="3.9.0";missing=true;Check(Query()==null,"missing sums");missing=false;
+   tag="3.10.0";missing=true;Check(Query()==null,"missing sums");missing=false;
    setupUrl="https://example.org/file";Refuse(()=>Query(),"Untrusted");
    setupUrl=url+"asset";Check(Query()?.Name==file,"no prefix");
-   tag="v3.9.0";var release=Query();
+   tag="v3.10.0";var release=Query();
    Check(release?.Name==file,"stable release");
    pageUrl=null;Check(Query()?.Name==file,"null html_url");
    omitPage=true;Check(Query()?.Name==file,"missing html_url");
@@ -131,12 +131,12 @@ partial class Tests {
   void Click(int x,int y)=>typeof(KeeperNotice).GetMethod("OnMouseClick",BindingFlags.NonPublic|BindingFlags.Instance)
    .Invoke(toast.Card,[new MouseEventArgs(MouseButtons.Left,1,x*toast.Card.Width/560,y*toast.Card.Height/164,0)]);
   foreach(var dpi in new[]{96,120,144,168,96}){
-   toast.UpdateAvailable("3.9.0",()=>actions++);toast.ApplyDpiMetrics(dpi);
+   toast.UpdateAvailable("3.10.0",()=>actions++);toast.ApplyDpiMetrics(dpi);
    toast.RenderToPng(Path.Combine(output,dpi==96?"popup-update.png":$"popup-update-{dpi}.png"));
    Check(toast.Card.ActionLabel=="Update Now","update label");
    VerifyPaint(toast.Card,dpi);Styles(toast.Card,0x08000088);
    int start=actions;Click(530,24);Check(!toast.Visible&&actions==start,"dismiss installed");
-   toast.UpdateAvailable("3.9.0",()=>actions++);toast.ApplyDpiMetrics(dpi);Click(455,125);
+   toast.UpdateAvailable("3.10.0",()=>actions++);toast.ApplyDpiMetrics(dpi);Click(455,125);
    Check(!toast.Visible&&actions==start+1,"update action");
   }
   Console.WriteLine("PASS update HUD dismissal, action, no activation and direct paint at 96/120/144/168/96 DPI");
