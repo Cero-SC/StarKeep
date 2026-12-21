@@ -13,10 +13,10 @@
     <EnableSingleFileAnalyzer>false</EnableSingleFileAnalyzer>
     <DebugType>embedded</DebugType>
     <AssemblyName>StarKeep-Setup</AssemblyName>
-    <Version>3.8.0</Version>
-    <FileVersion>3.8.0.0</FileVersion>
-    <AssemblyVersion>3.8.0.0</AssemblyVersion>
-    <InformationalVersion>3.8.0</InformationalVersion>
+    <Version>3.8.1</Version>
+    <FileVersion>3.8.1.0</FileVersion>
+    <AssemblyVersion>3.8.1.0</AssemblyVersion>
+    <InformationalVersion>3.8.1</InformationalVersion>
     <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
     <ApplicationIcon>../Interface/Keeper.ico</ApplicationIcon>
     <Stage>$(MSBuildThisFileDirectory)obj\$(Configuration)\starkeep-payload</Stage>

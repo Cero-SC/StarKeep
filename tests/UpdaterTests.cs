@@ -31,7 +31,7 @@ partial class Tests {
   const string file="StarKeep-3.9.0-Setup.exe";
   byte[] bytes=Encoding.UTF8.GetBytes("Inert fixture only");
   string hash=Hash(bytes).ToLowerInvariant();
-  string tag="v3.8.0",destination="/file",setupUrl=url+"asset",sums=hash+"  "+file+"\n";
+  string tag="v3.8.1",destination="/file",setupUrl=url+"asset",sums=hash+"  "+file+"\n";
   bool prerelease=false,draft=false,missing=false,badHeaders=false,game=false;
   string pageUrl=url+"release";
   bool omitPage=false;
@@ -45,7 +45,7 @@ partial class Tests {
     var headers=new WebHeaderCollection();
     while(await reader.ReadLineAsync(stop.Token) is {Length:>0} line)headers.Add(line);
     count++;
-    if(headers["User-Agent"]!="StarKeep/3.8.0"||headers["Accept"]!="application/vnd.github+json")badHeaders=true;
+    if(headers["User-Agent"]!="StarKeep/3.8.1"||headers["Accept"]!="application/vnd.github+json")badHeaders=true;
     byte[] body=[];
     string status="200 OK";
     switch(request.Split(' ')[1]){

@@ -4,6 +4,34 @@ using System.Reflection;
 using System.IO.Compression;
 
 partial class Tests {
+ static void XInputTests(){
+  foreach(string path in new[]{
+   @"\\?\HID#VID_045E&PID_028E&IG_00#3&167be93c&0&0000#{...}",
+   @"HID\VID_045E&PID_028E&IG_00\...",@"hid\vid_1234&pid_5678&ig_01\..."}){
+   Check(KeeperPads.IsXInputPath(path),"missed XInput path "+path);
+  }
+  foreach(string path in new[]{
+   null,"",@"HID\VID_045E&PID_028E&MI_00\...", // Same VID/PID, different interface
+   @"HID\VID_3344&PID_40D5&MI_00\...",@"HID\VID_3344&PID_80D4&MI_00\...",@"HID\VID_0483&PID_572A\...",
+   @"HID\VID_231D&PID_0200\...",@"HID\VID_044F&PID_B10A\...", // VKB, Thrustmaster
+   @"HID\VID_4098&PID_BA04\...",@"HID\VID_046D&PID_C215\...", // WinWing, Logitech
+   "Xbox Controller"}){
+   Check(!KeeperPads.IsXInputPath(path),"dropped DirectInput device "+path);
+  }
+  Console.WriteLine("PASS XInput device paths, shared VID/PID, flight controllers and unknown paths");
+  var now=DateTime.UtcNow;
+  const string stick="11110001-0000-4000-8000-000000000001";
+  string log=$"<{now:O}> Input initialization\n<{now:O}> - Connected joystick0: Stick {{{stick}}}\n"+
+   $"<{now:O}> - Connected xinput0: Gamepad\n<{now:O}> Initializing 3D Engine";
+  Check(Marker.Parse(log,now.AddSeconds(-1),now)?.Order.SequenceEqual(new[]{stick})==true,"XInput affected joystick slots");
+  Console.WriteLine("PASS mixed joystick and XInput log keeps only the joystick slot");
+  try{
+   var pads=KeeperPads.Devices();
+   Console.WriteLine($"Live DirectInput controllers ({pads.Length}): "+string.Join(", ",pads.Select(d=>d.name)));
+  }catch(Exception ex) when(ex is System.Runtime.InteropServices.COMException or DllNotFoundException){
+   Console.WriteLine("Live DirectInput unavailable: "+ex.Message);
+  }
+ }
  static void Refuse(Action action,string reason){
   try{action();}catch(InvalidDataException ex) when(ex.Message.Contains(reason,StringComparison.OrdinalIgnoreCase)){return;}
   throw new Exception("Expected refusal: "+reason);
@@ -141,7 +169,7 @@ partial class Tests {
   Check(tested.SetEquals(controls),"untested control");
   Check(app.MenuCommands.Single(i=>i.Name=="open").Text=="Open StarKeep"&&
    app.MenuCommands.Single(i=>i.Name=="quit").Text=="Exit StarKeep","StarKeep tray commands");
-  Check(((NotifyIcon)typeof(KeeperApp).GetField("tray",BindingFlags.NonPublic|BindingFlags.Instance).GetValue(app)).Text=="StarKeep 3.8.0","tray brand");
+  Check(((NotifyIcon)typeof(KeeperApp).GetField("tray",BindingFlags.NonPublic|BindingFlags.Instance).GetValue(app)).Text=="StarKeep 3.8.1","tray brand");
   Console.WriteLine("PASS StarKeep tray labels and tooltip");
   var commands="open play watch guard lock hub previous unlock refresh windows auto save load folder restore library recovery exports cloud off update-check quit".Split(' ');
   Check(commands.Order().SequenceEqual(app.MenuCommands.Select(i=>i.Name).Order()),"tray command coverage");
@@ -196,8 +224,8 @@ partial class Tests {
    Check(error==null?proc.ExitCode==0:proc.ExitCode==1&&diagnostic.Contains(error),"sandbox installer "+remove+" "+diagnostic);
   }
   Execute(false,"Missing directory for --install-dir",true);
-  using var portable=ZipFile.OpenRead(Path.Combine(Path.GetDirectoryName(exe),"..","StarKeep-3.8.0-portable.zip"));
-  Check(FileVersionInfo.GetVersionInfo(exe).ProductVersion=="3.8.0"&&portable.Entries.Count==4&&
+  using var portable=ZipFile.OpenRead(Path.Combine(Path.GetDirectoryName(exe),"..","StarKeep-3.8.1-portable.zip"));
+  Check(FileVersionInfo.GetVersionInfo(exe).ProductVersion=="3.8.1"&&portable.Entries.Count==4&&
    portable.GetEntry("StarKeep.exe")!=null&&portable.GetEntry("SCSettingsKeeper.exe")==null,"StarKeep installer and portable payload");
   var conflict=Path.Combine(sandbox,portable.Entries.Last().FullName);
   Text(conflict,"existing content");
@@ -229,5 +257,6 @@ partial class Tests {
   Execute(true);
   Check(File.Exists(keep)&&portable.Entries.All(e=>!File.Exists(Path.Combine(sandbox,e.FullName))),"uninstall isolation");
   Console.WriteLine("PASS silent sandbox install, ZIP hash comparison, uninstall and unrelated file preservation");
+  StartupShortcutTests(tmp,exe);
  }
 }

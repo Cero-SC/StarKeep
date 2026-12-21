@@ -34,13 +34,48 @@ public class KeeperPads {
  }
  public delegate int Callback(ref Device device,IntPtr context);
  [ComImport,Guid("BF798031-483A-4DA2-AA99-5D64ED369700"),InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
- interface DI { void CreateDevice(); void EnumDevices(uint kind,[MarshalAs(UnmanagedType.FunctionPtr)] Callback cb,IntPtr context,uint flags); }
+ interface DI {
+  [PreserveSig] int CreateDevice(ref Guid instance,[MarshalAs(UnmanagedType.Interface)] out DIDevice device,IntPtr outer);
+  void EnumDevices(uint kind,[MarshalAs(UnmanagedType.FunctionPtr)] Callback cb,IntPtr context,uint flags);
+ }
+ [ComImport,Guid("54D41081-DC15-4833-A41B-748F73A38179"),InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+ interface DIDevice {
+  void GetCapabilities(IntPtr capabilities);
+  void EnumObjects(IntPtr callback,IntPtr context,uint flags);
+  [PreserveSig] int GetProperty(IntPtr property,[In,Out] ref GuidAndPath value);
+ }
+ [StructLayout(LayoutKind.Sequential)]
+ struct PropertyHeader { public uint size,headerSize,obj,how; }
+ [StructLayout(LayoutKind.Sequential,CharSet=CharSet.Unicode)]
+ struct GuidAndPath {
+  public PropertyHeader header;
+  public Guid deviceClass;
+  [MarshalAs(UnmanagedType.ByValTStr,SizeConst=260)] public string path;
+ }
+ internal static bool IsXInputPath(string path)=>path?.Contains("IG_",StringComparison.OrdinalIgnoreCase)==true;
+ static string DevicePath(DI di,Guid instance){
+  DIDevice device=null;
+  try{
+   if(di.CreateDevice(ref instance,out device,IntPtr.Zero)<0||device==null)return null;
+   var value=new GuidAndPath{
+    header=new PropertyHeader{size=(uint)Marshal.SizeOf<GuidAndPath>(),headerSize=(uint)Marshal.SizeOf<PropertyHeader>()}
+   };
+   // DIPROP_GUIDANDPATH is MAKEDIPROP(12), a pointer token. Zero obj/how selects DIPH_DEVICE.
+   return device.GetProperty((IntPtr)12,ref value)>=0?value.path:null;
+  }catch(Exception){
+   // A disconnected device or an unsupported property must not hide a joystick.
+   return null;
+  }finally{if(device!=null)Marshal.ReleaseComObject(device);}
+ }
  [DllImport("kernel32.dll")] static extern IntPtr GetModuleHandle(string name);
  [DllImport("dinput8.dll",PreserveSig=false)] static extern void DirectInput8Create(IntPtr module,uint version,ref Guid iid,[MarshalAs(UnmanagedType.Interface)] out DI di,IntPtr outer);
  public static Device[] Devices(){
   var list=new List<Device>(); DI di; Guid id=typeof(DI).GUID;
   DirectInput8Create(GetModuleHandle(null),0x800,ref id,out di,IntPtr.Zero);
-  try{di.EnumDevices(4,delegate(ref Device d,IntPtr ctx){list.Add(d);return 1;},IntPtr.Zero,1);}
+  try{
+   di.EnumDevices(4,delegate(ref Device d,IntPtr ctx){list.Add(d);return 1;},IntPtr.Zero,1);
+   list.RemoveAll(d=>IsXInputPath(DevicePath(di,d.instance)));
+  }
   finally{Marshal.ReleaseComObject(di);}
   return list.ToArray();
  }

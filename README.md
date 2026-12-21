@@ -1,12 +1,12 @@
-# StarKeep 3.8.0
+# StarKeep 3.8.1
 
 [StarKeep](https://github.com/Cero-SC/StarKeep) is an independent Windows x64 tray app for Star Citizen LIVE and PTU. It backs up settings, tracks controllers and can repair changed joystick slot assignments during startup. The dashboard and desktop notices use the Starship Delta icon.
 
 ## Install or run portably
 
-1. From [StarKeep releases](https://github.com/Cero-SC/StarKeep/releases), download `StarKeep-3.8.0-Setup.exe` or `StarKeep-3.8.0-portable.zip` and the matching `SHA256SUMS.txt`.
-2. Run `Get-FileHash .\StarKeep-3.8.0-Setup.exe -Algorithm SHA256` in PowerShell, substituting the ZIP filename for a portable installation. Compare the result with the exact filename in the checksum list before continuing.
-3. Exit any previous version using its tray menu. Run Setup as your Windows user. Choose the Desktop and Start Menu shortcuts you want. Setup includes .NET and installs to `%LOCALAPPDATA%\StarKeep\Versions\3.8.0`. It leaves Windows Startup and earlier versions alone.
+1. From [StarKeep releases](https://github.com/Cero-SC/StarKeep/releases), download `StarKeep-3.8.1-Setup.exe` or `StarKeep-3.8.1-portable.zip` and the matching `SHA256SUMS.txt`.
+2. Run `Get-FileHash .\StarKeep-3.8.1-Setup.exe -Algorithm SHA256` in PowerShell, substituting the ZIP filename for a portable installation. Compare the result with the exact filename in the checksum list before continuing.
+3. Exit any previous version using its tray menu. Run Setup as your Windows user. Choose the Desktop and Start Menu shortcuts you want. Setup includes .NET and installs to `%LOCALAPPDATA%\StarKeep\Versions\3.8.1`. Earlier versions stay in place. Setup refreshes an existing Windows Startup shortcut to point to the new version, replacing a legacy `SC Settings Keeper.lnk` with `StarKeep.lnk`. If neither shortcut exists, Setup never creates one. Uninstalling removes the StarKeep Startup shortcut.
 4. For portable use, extract the full ZIP to an empty directory. Keep the `Interface` folder beside `StarKeep.exe`. Both editions use the same per-user data folder.
 
 Close the dashboard to leave protection running. Choose **Open StarKeep** or double-click the tray icon to return. **Exit StarKeep** ends monitoring. To uninstall, use **Settings → Apps → Installed apps → StarKeep**. User profiles, backups and previous versions remain available.
@@ -22,7 +22,7 @@ Installed programs, update downloads, interface files, repair journals, lock rec
 ## Controller Hub and Binding Guard
 
 - Connect your sticks and pedals. Use **Settings → Library Folder** if automatic detection misses your StarCitizen directory. Initialize each channel's settings in the game before managing it.
-- In **Controller Hub**, review connected, missing, shifted and unregistered devices. With the game closed, select **Register Connected Set** to trust the current Windows order. Friendly labels stay in StarKeep.
+- The controller inventory ignores XInput gamepads, such as Xbox controllers, so joystick slots match the game. In **Controller Hub**, review connected, missing, shifted and unregistered devices. With the game closed, select **Register Connected Set** to trust the current Windows order. Friendly labels stay in StarKeep.
 - **Binding Guard** controls **Auto-Rebinding** and **Lock Bindings on Mismatch**. Auto-Rebinding checks fresh startup evidence, validates controller IDs, and uses verified replacements and a recovery journal for affected LIVE and PTU files. Identical devices require distinct instance evidence. Ambiguous order is never guessed.
 - When hardware differs, StarKeep can back up the affected bindings and set the Windows read-only attribute to block ordinary writes. StarKeep releases its locks at game exit, on idle startup or after a verified idle reconnection. **Unlock Bindings** releases them manually. Use **Recovery** for interrupted repairs.
 - **Restore Previous Binds** steps back through eligible changes. Binding history retains the original and 24 recent groups per channel. Pre-lock retention keeps the newest 10 groups and any still needed by active locks.
@@ -63,6 +63,6 @@ Use PowerShell from the repository root with the local .NET 10 SDK on Windows x6
 .\sdk\dotnet.exe run --project tests\KeeperTests.csproj -c Release
 ```
 
-The source project retains its internal filename and builds `StarKeep.exe`. Tests use synthetic game files, isolated migration folders, a loopback release server and a disposable installation with shortcuts and registry writes disabled. DPI previews are saved to `renders/v370`.
+The source project retains its internal filename and builds `StarKeep.exe`. Tests use synthetic game files, isolated migration folders, a loopback release server and a disposable installation with registry writes disabled. Setup redirects Desktop, Programs and Startup shortcuts to test subfolders only when `STARKEEP_SETUP_TEST_SHORTCUTS` specifies an absolute directory and both `--install-dir` and `--no-registry` are passed. Tests compare hashes of the real shortcuts before and after the sandbox runs. DPI previews are saved to `renders/v370`.
 
-The build produces `artifacts/StarKeep-3.8.0-portable.zip`. The test build packages `artifacts/setup/StarKeep-Setup.exe`. The Windows release workflow stages the versioned installer, portable ZIP and SHA-256 checksums in `dist` and uses the artifact name `starkeep-windows`.
+The build produces `artifacts/StarKeep-3.8.1-portable.zip`. The test build packages `artifacts/setup/StarKeep-Setup.exe`. The Windows release workflow stages the versioned installer, portable ZIP and SHA-256 checksums in `dist` and uses the artifact name `starkeep-windows`.

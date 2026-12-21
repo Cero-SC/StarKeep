@@ -41,6 +41,7 @@ partial class Tests{
  RestoreRollbackTests(tmp,Orig);
  ProfileLibraryTests(tmp,Orig);
  UpdaterTests(tmp);
+ XInputTests();
  AuditTests(tmp,l,store,ids,Orig);
  SessionTests(tmp,Orig);
  GuardTests(tmp,Orig);
@@ -417,8 +418,8 @@ partial class Tests{
   var assembly=typeof(KeeperDashboard).Assembly;
   var version=System.Diagnostics.FileVersionInfo.GetVersionInfo(assembly.Location);
   Check(assembly.GetName().Name=="StarKeep"&&view.Text=="StarKeep"&&Tree(view).Any(c=>c is Label&&c.Text=="StarKeep"),"StarKeep title and assembly");
-  Check(assembly.GetName().Version==new Version(3,8,0,0)&&version.FileVersion=="3.8.0.0"&&
-   version.ProductVersion=="3.8.0"&&KeeperDashboard.Release=="3.8.0","release metadata");
+  Check(assembly.GetName().Version==new Version(3,8,1,0)&&version.FileVersion=="3.8.1.0"&&
+   version.ProductVersion=="3.8.1"&&KeeperDashboard.Release=="3.8.1","release metadata");
   var brand=(PictureBox)view.Controls.Find("brand",true).Single();
   using var png=new Bitmap(Path.Combine(dir,"logo.png"));
   Check(png.Width>=256&&brand.Image is Bitmap loaded&&loaded.Size==png.Size&&view.Icon!=null,"brand PNG");
@@ -454,7 +455,7 @@ partial class Tests{
   g.TextRenderingHint=System.Drawing.Text.TextRenderingHint.AntiAliasGridFit;
   g.Clear(Color.FromArgb(17,38,59));
   g.DrawString("StarKeep   /   Starship Delta",heading,Brushes.White,28,20);
-  g.DrawString("v3.8.0     ·     ICO at 100%",label,muted,952,29);
+  g.DrawString("v3.8.1     ·     ICO at 100%",label,muted,952,29);
   g.FillRectangle(light,0,78,1180,316);
   g.FillRectangle(dark,0,394,1180,316);
   int[] sizes=[16,24,32,48,64,128,256];
@@ -482,7 +483,7 @@ partial class Tests{
   g.DrawString("StarKeep title bar   /   96 DPI",label,muted,28,734);
   g.DrawImage(title,new Rectangle(0,772,1180,58),new Rectangle(0,0,1180,58),GraphicsUnit.Pixel);
   sheet.Save(Path.Combine(output,"starship-delta-preview.png"),System.Drawing.Imaging.ImageFormat.Png);
-  Console.WriteLine("PASS v3.8.0 metadata, seven PNG-compressed ICO frames, transparent corners, opaque ring and delta, brand PNG and fallback");
+  Console.WriteLine("PASS v3.8.1 metadata, seven PNG-compressed ICO frames, transparent corners, opaque ring and delta, brand PNG and fallback");
  }
  static void RestoreRollbackTests(string tmp,Func<string,byte[]> original){
   string root=Path.Combine(tmp,"rollback");

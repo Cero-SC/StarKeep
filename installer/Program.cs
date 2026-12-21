@@ -5,12 +5,14 @@ using Microsoft.Win32;
 
 static class Setup {
  const string Title="StarKeep";
+ const string LegacyLink="SC Settings Keeper.lnk";
  const string App="StarKeep.exe";
  const string Uninstaller="Uninstall.exe";
  const string Key=@"Software\Microsoft\Windows\CurrentVersion\Uninstall\StarKeep";
  static readonly string Version=typeof(Setup).Assembly.GetName().Version.ToString(3);
  static readonly string[] Files=[App,"Interface/Keeper.ico","Interface/orbit.jpg","Interface/logo.png"];
- static string DefaultRoot=>Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),Title,"Versions",Version);
+ static string Versions=>Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),Title,"Versions");
+ static string DefaultRoot=>Path.Combine(Versions,Version);
  static Stream Resource(string id)=>typeof(Setup).Assembly.GetManifestResourceStream(id)??throw new InvalidDataException("Missing "+id);
  static void Require(bool condition,string message){if(!condition)throw new IOException(message);}
  static void Plain(string path){
@@ -26,17 +28,23 @@ static class Setup {
   using var stream=entry.Open();
   return SHA256.HashData(stream).SequenceEqual(Hash(file));
  }
- static void Shortcut(string root,Environment.SpecialFolder folder,bool remove,Stack<Action> undo=null){
-  var path=Path.Combine(Environment.GetFolderPath(folder),Title+".lnk");
+ static bool StartupTarget(string path,string root){
+  if(string.IsNullOrWhiteSpace(path)||!Path.IsPathFullyQualified(path))return false;
+  var full=Path.GetFullPath(path);
+  return Same(full,root)||Same(full,Path.Combine(root,App))||Same(full,Path.Combine(root,"SCSettingsKeeper.exe"))||
+   full.StartsWith(Versions+Path.DirectorySeparatorChar,StringComparison.OrdinalIgnoreCase);
+ }
+ static void Shortcut(string root,string path,bool remove,Stack<Action> undo=null,bool startup=false){
   var target=Path.Combine(root,App);
   if(remove&&!File.Exists(path))return;
+  if(!remove||startup)Plain(path);
   dynamic shell=Activator.CreateInstance(Type.GetTypeFromProgID("WScript.Shell",true));
   dynamic link=shell.CreateShortcut(path);
   if(remove){
-   if(Same(link.TargetPath,target))File.Delete(path);
+   string current=link.TargetPath;
+   if(startup?StartupTarget(current,root):Same(current,target))File.Delete(path);
    return;
   }
-  Plain(path);
   var previous=File.Exists(path)?File.ReadAllBytes(path):null;
   undo.Push(()=>{
    Plain(path);
@@ -47,6 +55,25 @@ static class Setup {
   });
   link.TargetPath=target;link.Arguments="";link.WorkingDirectory=root;
   link.IconLocation=target+",0";link.Description=Title;link.Save();
+  if(startup)Require(File.Exists(path)&&Same(shell.CreateShortcut(path).TargetPath,target),"Startup shortcut verification failed.");
+ }
+ static Action RefreshStartup(string root,string folder,Stack<Action> undo){
+  var path=Path.Combine(folder,Title+".lnk");
+  var legacy=Path.Combine(folder,LegacyLink);
+  if(!File.Exists(path)&&!File.Exists(legacy))return null;
+  Plain(legacy);
+  Shortcut(root,path,false,undo,startup:true);
+  if(!File.Exists(legacy))return null;
+  var previous=File.ReadAllBytes(legacy);
+  return ()=>{
+   Plain(legacy);
+   if(!File.Exists(legacy)||!File.ReadAllBytes(legacy).SequenceEqual(previous))return;
+   undo.Push(()=>{
+    Plain(legacy);
+    if(!File.Exists(legacy))File.WriteAllBytes(legacy,previous);
+   });
+   File.Delete(legacy);
+  };
  }
  static void Register(string root,bool remove,Stack<Action> undo=null){
   var path=Path.Combine(root,Uninstaller);
@@ -86,7 +113,7 @@ static class Setup {
   Set("QuietUninstallString",k.GetValue("UninstallString")+" --quiet");
   Set("NoModify",1);Set("NoRepair",1);
  }
- static void Apply(string root,bool remove,bool registry,bool desktop,bool menu){
+ static void Apply(string root,bool remove,bool registry,bool desktop,bool menu,bool startup,string testFolders){
   Require(!Same(root,Path.GetPathRoot(root)),"Select an application directory.");
   foreach(var segment in root.Split('\\','/'))
    Require(!Same(segment,"Startup")&&!Same(segment,"StarCitizen"),"Select a separate application folder.");
@@ -94,8 +121,28 @@ static class Setup {
   using var archive=new ZipArchive(Resource("Keeper.zip"),ZipArchiveMode.Read);
   Require(archive.Entries.Select(e=>e.FullName).Order().SequenceEqual(Files.Order()),"Unexpected application payload.");
   string Target(string name)=>Path.Combine(root,name.Replace('/','\\'));
+  string Folder(Environment.SpecialFolder folder){
+   if(testFolders==null){
+    var path=Environment.GetFolderPath(folder,Environment.SpecialFolderOption.DoNotVerify);
+    Require(Path.IsPathFullyQualified(path),"Shortcut folder unavailable.");
+    return path;
+   }
+   var dir=Path.Combine(testFolders,folder==Environment.SpecialFolder.DesktopDirectory?"Desktop":folder.ToString());
+   Plain(dir);
+   if(!remove&&folder!=Environment.SpecialFolder.Startup)Directory.CreateDirectory(dir);
+   return dir;
+  }
+  void StandardShortcuts(Stack<Action> undo=null){
+   if(desktop)Shortcut(root,Path.Combine(Folder(Environment.SpecialFolder.DesktopDirectory),Title+".lnk"),remove,undo);
+   if(menu)Shortcut(root,Path.Combine(Folder(Environment.SpecialFolder.Programs),Title+".lnk"),remove,undo);
+  }
   foreach(var name in Files.Append(Uninstaller))Plain(Target(name));
   if(remove){
+   if(startup){
+    var folder=Folder(Environment.SpecialFolder.Startup);
+    Shortcut(root,Path.Combine(folder,Title+".lnk"),true,startup:true);
+    Shortcut(root,Path.Combine(folder,LegacyLink),true,startup:true);
+   }
    if(!Directory.Exists(root))return;
    foreach(var entry in archive.Entries)
     if(Matches(Target(entry.FullName),entry))File.Delete(Target(entry.FullName));
@@ -104,6 +151,15 @@ static class Setup {
    var undo=new Stack<Action>();
    var folders=new List<string>();
    for(string dir=Target("Interface");dir!=null&&!Directory.Exists(dir);dir=Path.GetDirectoryName(dir))folders.Add(dir);
+   void Rollback(){
+    foreach(var revert in undo)try{revert();}catch{ /* Continue independent cleanup. */ }
+    foreach(var file in created){
+     try{if(File.Exists(file))File.Delete(file);}
+     catch{ /* Preserve the original install error and continue cleanup. */ }
+    }
+    foreach(var dir in folders)try{Plain(dir);Directory.Delete(dir,false);}catch{ /* Missing or nonempty. */ }
+   }
+   Action retireLegacy=null;
    try{
     Directory.CreateDirectory(Target("Interface"));
     foreach(var entry in archive.Entries){
@@ -121,22 +177,15 @@ static class Setup {
      Require(Hash(path).SequenceEqual(Hash(Environment.ProcessPath)),"Uninstaller verification failed.");
     }
     if(registry)Register(root,false,undo);
-    if(desktop)Shortcut(root,Environment.SpecialFolder.DesktopDirectory,false,undo);
-    if(menu)Shortcut(root,Environment.SpecialFolder.Programs,false,undo);
-    return;
-   }catch{
-    foreach(var revert in undo)try{revert();}catch{ /* Continue independent cleanup. */ }
-    foreach(var file in created){
-     try{if(File.Exists(file))File.Delete(file);}
-     catch{ /* Preserve the original install error and continue cleanup. */ }
-    }
-    foreach(var dir in folders)try{Plain(dir);Directory.Delete(dir,false);}catch{ /* Missing or nonempty. */ }
-    throw;
-   }
+    StandardShortcuts(undo);
+    if(startup)retireLegacy=RefreshStartup(root,Folder(Environment.SpecialFolder.Startup),undo);
+   }catch{Rollback();throw;}
+   // Retire the old entry only once every install step has succeeded.
+   try{retireLegacy?.Invoke();}catch{Rollback();throw;}
+   return;
   }
   if(registry)Register(root,remove);
-  if(desktop)Shortcut(root,Environment.SpecialFolder.DesktopDirectory,remove);
-  if(menu)Shortcut(root,Environment.SpecialFolder.Programs,remove);
+  StandardShortcuts();
   if(remove)foreach(var folder in new[]{Target("Interface"),root})
    if(Directory.Exists(folder)&&!Directory.EnumerateFileSystemEntries(folder).Any())Directory.Delete(folder);
  }
@@ -159,6 +208,7 @@ static class Setup {
    int waitPid=0;
    string root=DefaultRoot;
    bool desktop=true,menu=true,launch=false,remove=false,registry=true;
+   bool startup=true,customRoot=false;
    for(int i=0;i<args.Length;i++)switch(args[i]){
     case "--quiet":break;
     case "--launch":launch=true;break;
@@ -167,12 +217,12 @@ static class Setup {
        System.Globalization.CultureInfo.InvariantCulture,out waitPid)||waitPid<=0)
       throw new ArgumentException("Expected a positive PID for --wait-pid");
      break;
-    case "--no-shortcuts":desktop=menu=false;break;
+    case "--no-shortcuts":desktop=menu=startup=false;break;
     case "--no-registry":registry=false;break;
     case "--install-dir":
      if(i+1>=args.Length||string.IsNullOrWhiteSpace(args[i+1])||args[i+1].StartsWith("--",StringComparison.Ordinal))
       throw new ArgumentException("Missing directory for --install-dir");
-     root=Path.TrimEndingDirectorySeparator(Path.GetFullPath(args[++i]));break;
+     root=Path.TrimEndingDirectorySeparator(Path.GetFullPath(args[++i]));customRoot=true;break;
     case "--uninstall":remove=true;break;
     default:throw new ArgumentException("Unknown option "+args[i]);
    }
@@ -208,7 +258,13 @@ static class Setup {
     desktop=desk.Checked;menu=start.Checked;launch=run.Checked&&!remove;
    }
    if(!remove)WaitForOld(waitPid);
-   Apply(root,remove,registry,desktop,menu);
+   // Test redirection requires both an explicit install directory and disabled registration.
+   string testFolders=null;
+   if(customRoot&&!registry&&startup){
+    var dir=Environment.GetEnvironmentVariable("STARKEEP_SETUP_TEST_SHORTCUTS");
+    if(!string.IsNullOrWhiteSpace(dir)&&Path.IsPathFullyQualified(dir))testFolders=Path.GetFullPath(dir);
+   }
+   Apply(root,remove,registry,desktop,menu,startup,testFolders);
    if(launch&&!remove){
     Process Start()=>Process.Start(new ProcessStartInfo(Path.Combine(root,App)){WorkingDirectory=root,UseShellExecute=false})
      ??throw new IOException("Could not start StarKeep.");
