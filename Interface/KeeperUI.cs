@@ -136,11 +136,32 @@ public sealed class KeeperDashboard : Form {
   lastClick=now;clickPoint=p;
   ReleaseCapture();SendMessage(Handle,0xA1,2,(p.X&0xffff)|(p.Y<<16));
  }
+ [DllImport("user32.dll")] static extern bool IsWindowEnabled(IntPtr hwnd);
+ internal bool TryHideToTray(){
+  if(!Visible)return true;
+  // Native dialogs can disable the owner without appearing in OpenForms.
+  if(!IsWindowEnabled(Handle)||OwnedForms.Any(f=>f.Modal)||Application.OpenForms.Cast<Form>().Any(f=>f.Modal))return false;
+  // While hidden, WindowState alone cannot restore the native window for DPI placement.
+  if(WindowState!=FormWindowState.Normal)WindowState=FormWindowState.Normal;
+  Hide();
+  return true;
+ }
  protected override void WndProc(ref Message m){
+  const int WM_SYSCOMMAND=0x112,SC_MINIMIZE=0xF020,WM_SIZE=5,SIZE_MINIMIZED=1;
+  if(m.Msg==WM_SYSCOMMAND&&(m.WParam.ToInt64()&0xFFF0)==SC_MINIMIZE){
+   TryHideToTray();return;
+  }
   if(metrics.HandleDpiMessage(ref m,(dpi,rect)=>ApplyDpiMetrics(dpi,rect)))return;
   if(m.Msg==0x219){DeviceGeneration.Changed();InventoryChanged?.Invoke(this,EventArgs.Empty);}
   if(m.Msg==0xA3&&m.WParam==2){Maximize();return;}
   base.WndProc(ref m);
+  if(m.Msg==WM_SIZE&&m.WParam==SIZE_MINIMIZED&&Visible){
+   TryHideToTray();
+   // A direct WindowState assignment finishes after the native resize returns.
+   BeginInvoke(()=>{
+    if(!IsDisposed&&WindowState==FormWindowState.Minimized)WindowState=FormWindowState.Normal;
+   });
+  }
   if(m.Msg==0x84&&WindowState==FormWindowState.Normal){
    var p=PointToClient(new Point(unchecked((int)m.LParam.ToInt64())));
    int edge=S(6);
@@ -422,7 +443,7 @@ public sealed class KeeperDashboard : Form {
   }
   var cloud=Tool("cloudStatus","Cloud sync",3,()=>Navigate(1));
   Tool("gear","Settings",4,()=>Navigate(1));
-  Tool("minimize","Minimize",5,()=>WindowState=FormWindowState.Minimized);
+  Tool("minimize","Minimize to tray",5,()=>TryHideToTray());
   Tool("close","Close to tray",6,Close);
   bindings.Add(()=>{
    cloud.UpdateMode(!Cloud?0:CopyProblem?2:1);

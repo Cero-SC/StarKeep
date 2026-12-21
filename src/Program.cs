@@ -218,8 +218,20 @@ internal sealed class KeeperApp:ApplicationContext {
  }
  readonly Timer presence=new(){Interval=1000};
  bool monitoring;
+ // Only a blocked hide survives the start of Monitor. The predicate checks its original process handle.
+ Func<bool> pendingAutoHide;
+ internal void SessionStarted(Func<bool> current){
+  pendingAutoHide=current;
+  TrySessionAutoHide();
+ }
+ void TrySessionAutoHide(){
+  if(pendingAutoHide==null)return;
+  if(closing||!dash.Visible||dash.WindowState==FormWindowState.Minimized||!pendingAutoHide()||dash.TryHideToTray())
+   pendingAutoHide=null;
+ }
  int disposed,cancelled;
  internal void SetPresence(RunningApps apps){
+  TrySessionAutoHide();
   if(dash.LauncherOpen==apps.Launcher&&dash.InGame==apps.Game)return;
   if(apps.Game&&!dash.InGame){
    StopUpdateForGame();
@@ -276,7 +288,7 @@ internal sealed class KeeperApp:ApplicationContext {
   trayIcon=new Icon(iconPath,SystemInformation.SmallIconSize);
   dash.Icon=toast.Card.Icon=appIcon;
   dash.Space=Image.FromFile(Path.Combine(ui,"orbit.jpg"));
-  dash.FormClosing+=(_,e)=>{if(e.CloseReason==CloseReason.UserClosing && !closing){e.Cancel=true;dash.Hide();}};
+  dash.FormClosing+=(_,e)=>{if(e.CloseReason==CloseReason.UserClosing && !closing){e.Cancel=true;dash.TryHideToTray();}};
   dash.Command+=Command;
   dash.InventoryChanged+=(_,_)=>{if(!dash.InGame&&(dash.Armed||File.Exists(l.Locks))){devices.Stop();devices.Start();}};
   devices.Tick+=(_,_)=>{
@@ -342,9 +354,12 @@ internal sealed class KeeperApp:ApplicationContext {
  void Post(Action a){try{if(!closing && dash.IsHandleCreated)dash.BeginInvoke((Action)(()=>{if(!closing)a();}));}catch(InvalidOperationException){}}
  void Power(object sender,PowerModeChangedEventArgs e){if(e.Mode==PowerModes.Resume)Post(()=>{signals?.Dispose();signals=null;Watch();Inventory();Probe(false);});}
  void Open(){
-  if(first){first=false;Arm(true);}else if(!monitoring&&!dash.InGame){store.Index();Inventory();}
+  pendingAutoHide=null;
+  if(!testing){
+   if(first){first=false;Arm(true);}else if(!monitoring&&!dash.InGame){store.Index();Inventory();}
+  }
+  if(dash.WindowState==FormWindowState.Minimized)dash.WindowState=FormWindowState.Normal;
   if(!dash.Visible)dash.PositionOnActiveMonitor();
-  else if(dash.WindowState==FormWindowState.Minimized)dash.WindowState=FormWindowState.Normal;
   Refresh();dash.Show();dash.Activate();
   if(!testing){
    if(shaderCheckDue&&!SessionBusy&&!dash.Pending)CheckIdleShaders();
@@ -359,7 +374,7 @@ internal sealed class KeeperApp:ApplicationContext {
   try{BindingGuard.RecoverIdle(l,Session.Any(),why);}
   catch(Exception e){l.Log("Guard recovery: "+e.Message);toast.Show("Unlock needed",e.Message,false,true);}
  }
- void Refresh(){
+ internal void Refresh(){
   Poll();
   dash.NotifyChanges=l.NotifyChanges;dash.CanTransfer=!monitoring&&l.BothInstalled;
   dash.Pending=File.Exists(l.Journal);
@@ -521,6 +536,7 @@ internal sealed class KeeperApp:ApplicationContext {
   dash.Waiting=false;dash.Issue="";repairing=true;Watch();
   var ct=shutdown.Token;
   try{
+   if(!testing)SessionStarted(game.Current);
    string channel=game.Channel;
    dash.Status="Checking profile";
    if(!Repair.PastStartup(game.Started,DateTime.UtcNow))
@@ -588,6 +604,7 @@ internal sealed class KeeperApp:ApplicationContext {
   }catch(OperationCanceledException){}catch(Exception e){
    if(!closing){l.Log(e.Message);toast.Show($"{game.Channel} session check",e.Message,false,true);}
   }finally{
+   pendingAutoHide=null;
    game.Dispose();repairing=false;monitoring=false;
    if(!closing){
     ReleaseIdle("session ended");

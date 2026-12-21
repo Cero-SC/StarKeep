@@ -116,9 +116,83 @@ partial class Tests {
   Console.WriteLine("PASS discovery, first-run trust, mismatch refusal, LIVE-only and PTU-only repairs, backup cache, command guards");
  }
 
+ [System.Runtime.InteropServices.DllImport("user32.dll",EntryPoint="SendMessageW")]
+ static extern IntPtr SendWindowMessage(IntPtr hwnd,int message,IntPtr wParam,IntPtr lParam);
+ static void TrayTests(KeeperApp app,Action minimize,Action close){
+  var dash=app.dash;
+  var handle=dash.Handle;
+  var open=app.MenuCommands.Single(i=>i.Name=="open");
+  void Hidden(string reason){
+   const int WS_VISIBLE=0x10000000;
+   Check(!dash.Visible&&!dash.IsDisposed&&dash.IsHandleCreated&&dash.Handle==handle&&dash.ShowInTaskbar&&
+    (GetWindowLong(handle,-16)&WS_VISIBLE)==0,reason);
+  }
+  void Open(){
+   open.PerformClick();
+   const int WS_MINIMIZE=0x20000000;
+   Check(dash.Visible&&dash.ShowInTaskbar&&dash.WindowState==FormWindowState.Normal&&dash.Handle==handle&&
+    (GetWindowLong(handle,-16)&WS_MINIMIZE)==0&&Screen.FromControl(dash).WorkingArea.Contains(dash.Bounds),
+    "tray reopen "+dash.Bounds+" "+dash.WindowState);
+  }
+  void SystemMinimize()=>SendWindowMessage(handle,0x112,0xF023,0); // SC_MINIMIZE with low bits set
+  Open();minimize();Hidden("minimize button");
+  Open();SystemMinimize();Hidden("system minimize");
+  Open();dash.WindowState=FormWindowState.Minimized;
+  Hidden("programmatic minimize");
+  Application.DoEvents();
+  Hidden("after resize messages");
+  Check(dash.WindowState==FormWindowState.Normal,"hidden state reset");
+  Open();
+  dash.WindowState=FormWindowState.Minimized;
+  Open();Application.DoEvents();
+  Check(dash.Visible&&dash.WindowState==FormWindowState.Normal,"immediate reopen");
+  void DoubleClickTitle()=>SendWindowMessage(handle,0xA3,2,0);
+  DoubleClickTitle();Check(dash.Visible&&dash.WindowState==FormWindowState.Maximized,"maximize");
+  DoubleClickTitle();Check(dash.Visible&&dash.WindowState==FormWindowState.Normal,"restore");
+  DoubleClickTitle();minimize();Hidden("minimize from maximized");
+  Open();close();Hidden("tray close");
+  Console.WriteLine("PASS minimize button, system command, WindowState, maximize/restore and tray reopen with stable handle");
+
+  bool running=true;
+  void Start()=>app.SessionStarted(()=>running);
+  void Tick(){
+   app.SetPresence(new RunningApps(false,running));
+   app.Refresh();
+  }
+  Open();Tick();Check(dash.Visible,"presence alone hid dashboard");
+  Start();Hidden("first session");
+  Open();
+  for(int i=0;i<3;i++){Tick();Check(dash.Visible,"repeated hide during session");}
+  running=false;Tick();running=true;
+  Start();Hidden("next session");
+  running=false;Tick();Hidden("exit reopened dashboard");
+  running=true;Start();Hidden("already hidden at start");
+  Open();Tick();Check(dash.Visible,"hidden start left a pending hide");
+  void WithDialog(Action action){
+   using var dialog=new Form{Opacity=0,ShowInTaskbar=false};
+   dialog.Shown+=(_,_)=>{
+    try{
+     Start();Tick();SystemMinimize();
+     Check(dialog.Modal&&dialog.Visible&&dash.Visible,"hid beneath modal");
+     action();
+    }finally{dialog.Close();}
+   };
+   dialog.ShowDialog(dash);
+  }
+  WithDialog(()=>{
+   dash.WindowState=FormWindowState.Minimized;
+   Application.DoEvents();
+   Check(dash.Visible&&dash.WindowState==FormWindowState.Normal,"modal owner minimized");
+  });
+  Tick();Hidden("deferred hide");
+  Open();Tick();Check(dash.Visible,"deferred hide repeated");
+  WithDialog(Open);Tick();Check(dash.Visible,"reopen did not cancel deferred hide");
+  WithDialog(()=>running=false);Tick();Check(dash.Visible,"deferred hide after game exit");
+  Console.WriteLine("PASS once per session, hidden start, manual reopen, modal deferral and cancellation on reopen or exit");
+ }
  static void HudTests(Layout layout,string tmp){
   using var app=new KeeperApp(layout,true);
-  var dash=app.dash;dash.PreviewDpi=96;
+  var dash=app.dash;dash.PreviewDpi=96;dash.Opacity=0;
   dash.Navigate(2);dash.Navigate(0);dash.Render();
   _=dash.Handle;
   string routed=null;
@@ -166,12 +240,13 @@ partial class Tests {
   dash.GuardEnabled=true;dash.Render();
   foreach(var id in new[]{"cloud","off","recovery","exports","library"})Click(id,id);
   foreach(var id in new[]{"gear","settings","cloudStatus"}){Click("tabOverview",page:0);Click(id,page:1);}
-  Click("minimize");Check(dash.WindowState==FormWindowState.Minimized,"minimize");
-  Click("close");Check(!dash.Visible&&!dash.IsDisposed,"tray close");
+  app.TestRoute=null;
+  TrayTests(app,()=>Click("minimize"),()=>Click("close"));
+  app.TestRoute=id=>routed=id;
   Check(tested.SetEquals(controls),"untested control");
   Check(app.MenuCommands.Single(i=>i.Name=="open").Text=="Open StarKeep"&&
    app.MenuCommands.Single(i=>i.Name=="quit").Text=="Exit StarKeep","StarKeep tray commands");
-  Check(((NotifyIcon)typeof(KeeperApp).GetField("tray",BindingFlags.NonPublic|BindingFlags.Instance).GetValue(app)).Text=="StarKeep 3.9.0","tray brand");
+  Check(((NotifyIcon)typeof(KeeperApp).GetField("tray",BindingFlags.NonPublic|BindingFlags.Instance).GetValue(app)).Text=="StarKeep 3.9.1","tray brand");
   Console.WriteLine("PASS StarKeep tray labels and tooltip");
   var commands="open play watch guard lock hub previous unlock refresh windows auto save load folder restore library clear-shaders recovery exports cloud off update-check quit".Split(' ');
   Check(commands.Order().SequenceEqual(app.MenuCommands.Select(i=>i.Name).Order()),"tray command coverage");
@@ -226,8 +301,8 @@ partial class Tests {
    Check(error==null?proc.ExitCode==0:proc.ExitCode==1&&diagnostic.Contains(error),"sandbox installer "+remove+" "+diagnostic);
   }
   Execute(false,"Missing directory for --install-dir",true);
-  using var portable=ZipFile.OpenRead(Path.Combine(Path.GetDirectoryName(exe),"..","StarKeep-3.9.0-portable.zip"));
-  Check(FileVersionInfo.GetVersionInfo(exe).ProductVersion=="3.9.0"&&portable.Entries.Count==4&&
+  using var portable=ZipFile.OpenRead(Path.Combine(Path.GetDirectoryName(exe),"..","StarKeep-3.9.1-portable.zip"));
+  Check(FileVersionInfo.GetVersionInfo(exe).ProductVersion=="3.9.1"&&portable.Entries.Count==4&&
    portable.GetEntry("StarKeep.exe")!=null&&portable.GetEntry("SCSettingsKeeper.exe")==null,"StarKeep installer and portable payload");
   var conflict=Path.Combine(sandbox,portable.Entries.Last().FullName);
   Text(conflict,"existing content");
